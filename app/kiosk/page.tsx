@@ -309,7 +309,6 @@ export default function Home() {
       sex: patientInfo.gender === "MALE" ? "M" : "F",
       contactNumber: patientInfo.contactNumber,
       category,
-
       complaint: critical
         ? {
           complaint: "Automatic escalation from a critical vital sign",
@@ -323,9 +322,30 @@ export default function Home() {
         : payload
           ? {
             complaint: payload.cc_label.slice(0, 180),
-            duration: `Triage: ${payload.triage_level}`,
-            severity: (payload.severity_label || "N/A").slice(0, 40),
-            location: `${payload.summary_text} | ${payload.triage_reasons.join("; ")}`.slice(0, 500),
+            duration: payload.question_details
+              .filter(detail => detail.id === "dur")
+              .map(detail => detail.value)
+              .join("; "),
+            severity: (
+              payload.severity_label ||
+              payload.question_details
+                .filter(detail => detail.id === "severity")
+                .map(detail => detail.value)
+                .join("; ") ||
+              "N/A"
+            ).slice(0, 40),
+            location: payload.question_details
+              .filter(detail => detail.id === "loc")
+              .map(detail => detail.value)
+              .join("; "),
+            details: [
+              ...payload.question_details
+                .filter(detail => detail.id !== "dur" && detail.id !== "loc" && detail.id !== "severity")
+                .map(({ label, value }) => ({ label, value })),
+              ...(payload.triage_reasons.length > 0
+                ? [{ label: "Triage rationale", value: payload.triage_reasons.join("; ") }]
+                : []),
+            ],
           }
           : {
             complaint: "Automatic escalation from a critical vital sign",

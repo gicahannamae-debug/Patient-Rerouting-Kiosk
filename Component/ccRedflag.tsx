@@ -5,6 +5,7 @@ import KioskHeader from "@/Component/kioskHeader";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
 import PatientDemographicsForm from "@/Component/patientDemographics";
 import type { PatientDemographics } from "@/lib/patientDemographics";
+import { sendTicketToPrinter } from "@/lib/printTicket";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -40,7 +41,7 @@ export interface EmergencyPrintPayload {
   symptom: string;
   ticketNumber: string;
   patient: PatientDemographics;
-  /** JPEG data URL of the receipt (black & white, thermal width) */
+  /** PNG data URL of the receipt (thermal width) */
   imageDataUrl: string;
 }
 
@@ -54,8 +55,7 @@ interface CcRedflagProps {
   onPatientDemographics: (patient: PatientDemographics) => void;
   /** Called IMMEDIATELY when an emergency is selected (before printing) */
   onEmergencyAlert?: (alert: EmergencyAlert) => Promise<string>;
-  /** Send the receipt image to your thermal printer. If omitted, the image is
-   *  printed through the browser (hidden iframe, 80mm page). */
+  /** Optional thermal printer override. Defaults to the local ESC/POS service. */
   onPrintEmergencyTicket?: (payload: EmergencyPrintPayload) => void | Promise<void>;
   /** Called when the kiosk resets back to Welcome */
   onEmergencyDone?: () => void;
@@ -230,11 +230,9 @@ type ScreenStep = "welcome" | "demographics" | "safetyIntro" | "screening" | "er
 type PrintStatus = "idle" | "generating" | "printing" | "printed" | "error";
 
 // ─── Thermal receipt image ────────────────────────────────────────────────────
-// 80mm paper = 576 dots wide. For 58mm paper use RECEIPT_WIDTH = 384 and
-// PAPER_MM = "58mm".
+// A 58mm roll has about 48mm of printable width at 203dpi.
 
-const RECEIPT_WIDTH = 576;
-const PAPER_MM = "80mm";
+const RECEIPT_WIDTH = 384;
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const words = text.split(" ");
@@ -370,41 +368,7 @@ function buildReceiptImage(data: { symptom: string; ticketNumber: string; patien
   octx.fillStyle = "#fff";
   octx.fillRect(0, 0, out.width, out.height);
   octx.drawImage(tall, 0, 0);
-  return out.toDataURL("image/jpeg", 1.0);
-}
-
-/** Browser print of the receipt image (works with a thermal printer installed
- *  as a system printer; run Chrome with --kiosk-printing to skip the dialog). */
-function printImage(dataUrl: string): Promise<void> {
-  return new Promise(resolve => {
-    const iframe = document.createElement("iframe");
-    iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
-    document.body.appendChild(iframe);
-
-    const win = iframe.contentWindow!;
-    const doc = win.document;
-    doc.open();
-    doc.write(
-      `<!doctype html><html><head><style>
-        @page { size: ${PAPER_MM} auto; margin: 0; }
-        html, body { margin: 0; padding: 0; background: #fff; }
-        img { width: ${PAPER_MM}; display: block; }
-      </style></head><body><img id="receipt" src="${dataUrl}"></body></html>`
-    );
-    doc.close();
-
-    const img = doc.getElementById("receipt") as HTMLImageElement;
-    const go = () => {
-      win.focus();
-      win.print();
-      setTimeout(() => {
-        iframe.remove();
-        resolve();
-      }, 1000);
-    };
-    if (img.complete) go();
-    else img.onload = go;
-  });
+  return out.toDataURL("image/png");
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -465,10 +429,11 @@ export default function CcRedflag({
       if (onPrintEmergencyTicket) {
         await onPrintEmergencyTicket({ ...data, imageDataUrl: url });
       } else {
-        await printImage(url);
+        await sendTicketToPrinter(url);
       }
       setPrintStatus("printed");
-    } catch {
+    } catch (error) {
+      console.error("Could not send the emergency ticket to the thermal printer.", error);
       setPrintStatus("error");
     }
   };
@@ -600,7 +565,7 @@ export default function CcRedflag({
     idle: "",
     generating: language === "en" ? "Preparing your ticket…" : "Giandam ang imong tiket…",
     printing: language === "en" ? "Printing your ticket…" : "Gi-imprinta ang imong tiket…",
-    printed: language === "en" ? "Ticket printed ✓ Please take it with you." : "Na-imprinta na ang tiket ✓ Palihog kuhaa kini.",
+    printed: language === "en" ? "Ticket sent to printer ✓ Please take it when printed." : "Gipadala na ang tiket sa printer ✓ Palihog kuhaa kini inig-imprinta.",
     error: language === "en" ? "Could not print. Staff will assist you." : "Dili ma-imprinta. Motabang ang kawani.",
   };
 
@@ -940,7 +905,7 @@ export default function CcRedflag({
               <h1 className="text-center text-3xl font-bold sm:text-4xl">
                 {language === "en" ? "Your ticket" : "Imong tiket"}
               </h1>
-              <div className="flex w-[80mm] max-w-full items-center justify-center overflow-hidden rounded-lg bg-white shadow-lg">
+              <div className="flex w-[48mm] max-w-full items-center justify-center overflow-hidden rounded-lg bg-white shadow-lg">
                 {alertStatus === "pending" ? (
                   <p className="text-lg font-semibold text-slate-500">
                     {language === "en" ? "Contacting staff…" : "Gipahibalo ang mga kawani…"}
@@ -983,13 +948,16 @@ export default function CcRedflag({
               )}
 
               {printStatus === "error" && receiptUrl && alertData.patient && (
-                <button
-                  type="button"
-                  onClick={() => void doPrint(receiptUrl, { ...alertData, patient: alertData.patient! })}
-                  className="rounded-lg bg-emerald-700 px-6 py-3 font-bold text-white hover:bg-emerald-600"
-                >
-                  {language === "en" ? "Try printing again" : "Sulayi pag-imprinta pag-usab"}
-                </button>
+                <div className="text-center">
+                  <p role="alert" className="text-lg font-semibold text-yellow-300">{statusText.error}</p>
+                  <button
+                    type="button"
+                    onClick={() => void doPrint(receiptUrl, { ...alertData, patient: alertData.patient! })}
+                    className="mt-3 rounded-lg bg-emerald-700 px-6 py-3 font-bold text-white hover:bg-emerald-600"
+                  >
+                    {language === "en" ? "Try printing again" : "Sulayi pag-imprinta pag-usab"}
+                  </button>
+                </div>
               )}
             </section>
           )}

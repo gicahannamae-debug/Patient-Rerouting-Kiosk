@@ -25,6 +25,23 @@ The kiosk creates queue tickets in the `(default)` Standard Firestore database.
 The dashboard listens to the signed-in staff member's assigned clinic with a
 Firestore real-time query.
 
+### Local thermal ticket printing
+
+Run the kiosk on the Windows laptop connected to the EM5820 printer. The
+`KPOS_58 Printer` Windows queue must be installed and online. Kiosk tickets are
+sent through `/api/print-ticket` as PNG images, converted to thresholded
+monochrome ESC/POS raster bands, and submitted to that queue as `RAW`; the
+Windows printer driver does not render the ticket image.
+
+The route prints 24-row bands with a 30 ms delay, feeds three lines, and sends
+a partial-cut command. Adjust `BAND_ROWS` and `BAND_DELAY_MS` in
+`app/api/print-ticket/route.ts` if the printer needs different pacing. The
+standalone spooler worker is `scripts/spool-raw-escpos.ps1`; the independently
+runnable hardware test is `scripts/test-em5820-raw.ps1`.
+
+This printer service only works when the Next.js server runs locally on the
+Windows laptop. It does not print through a remote deployment.
+
 ### Firebase setup
 
 The web SDK uses this project's public Firebase web-app configuration in

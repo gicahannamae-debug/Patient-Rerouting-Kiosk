@@ -4,6 +4,7 @@ import type { TicketMetadata } from "../lib/summaryTypes";
 import KioskHeader from "@/Component/kioskHeader";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
 import type { PatientAgeGroup } from "@/lib/patientDemographics";
+import { sendTicketToPrinter } from "@/lib/printTicket";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -43,7 +44,7 @@ interface SummaryScreenProps {
   onLogout?: () => void;
   onNavigateStep?: (step: number) => void;
   onNavigateVitalPart?: (part: number) => void;
-  /** Optional thermal printer handler. Falls back to browser printing. */
+  /** Optional thermal printer override. Defaults to the local ESC/POS service. */
   onPrintTicket?: (payload: { queueCode: string; imageDataUrl: string }) => void | Promise<void>;
 }
 
@@ -57,11 +58,9 @@ const PRINTING_SECONDS = 6;
 const DONE_SECONDS = 8;
 
 // ─── Receipt image ────────────────────────────────────────────────────────────
-// 80mm paper = 576 dots wide. For 58mm paper use RECEIPT_WIDTH = 384 and
-// PAPER_MM = "58mm".
+// A 58mm roll has about 48mm of printable width at 203dpi.
 
-const RECEIPT_WIDTH = 576;
-const PAPER_MM = "80mm";
+const RECEIPT_WIDTH = 384;
 
 interface ReceiptData {
   serviceTitle: string;
@@ -263,41 +262,7 @@ function buildReceiptImage(d: ReceiptData, language: KioskLanguage): string {
   octx.fillRect(0, 0, out.width, out.height);
   octx.drawImage(tall, 0, 0);
 
-  return out.toDataURL("image/jpeg", 1.0);
-}
-
-/** Browser print of the receipt image (thermal printer installed as a system
- *  printer; run Chrome with --kiosk-printing to skip the print dialog). */
-function printImage(dataUrl: string): Promise<void> {
-  return new Promise(resolve => {
-    const iframe = document.createElement("iframe");
-    iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
-    document.body.appendChild(iframe);
-
-    const win = iframe.contentWindow!;
-    const doc = win.document;
-    doc.open();
-    doc.write(
-      `<!doctype html><html><head><style>
-        @page { size: ${PAPER_MM} auto; margin: 0; }
-        html, body { margin: 0; padding: 0; background: #fff; }
-        img { width: ${PAPER_MM}; display: block; }
-      </style></head><body><img id="receipt" src="${dataUrl}"></body></html>`
-    );
-    doc.close();
-
-    const img = doc.getElementById("receipt") as HTMLImageElement;
-    const go = () => {
-      win.focus();
-      win.print();
-      setTimeout(() => {
-        iframe.remove();
-        resolve();
-      }, 1000);
-    };
-    if (img.complete) go();
-    else img.onload = go;
-  });
+  return out.toDataURL("image/png");
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -390,7 +355,7 @@ export default function SummaryScreen({
       const minWait = new Promise<void>(r => setTimeout(r, PRINTING_SECONDS * 1000));
       const job = onPrintTicket
         ? Promise.resolve(onPrintTicket({ queueCode, imageDataUrl: receiptUrl }))
-        : printImage(receiptUrl);
+        : sendTicketToPrinter(receiptUrl);
       await Promise.all([job, minWait]);
 
       if (!mounted.current) return;
@@ -400,7 +365,8 @@ export default function SummaryScreen({
           if (mounted.current) onFinish();
         }, DONE_SECONDS * 1000);
       }
-    } catch {
+    } catch (error) {
+      console.error("Could not send the triage ticket to the thermal printer.", error);
       if (mounted.current) setPhase("error");
     }
   }, [isCritical, onFinish, onPrintTicket, phase, queueCode, receiptUrl]);
@@ -445,7 +411,7 @@ export default function SummaryScreen({
               <h1 className="text-center text-3xl font-bold sm:text-4xl">
                 {language === "en" ? "Your ticket" : "Imong tiket"}
               </h1>
-              <div className="flex w-[80mm] max-w-full items-center justify-center overflow-hidden rounded-lg bg-white shadow-lg">
+              <div className="flex w-[48mm] max-w-full items-center justify-center overflow-hidden rounded-lg bg-white shadow-lg">
                 {receiptUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={receiptUrl} alt={`Ticket ${queueCode}`} className="h-auto max-h-[70vh] w-full object-contain" />
@@ -477,9 +443,14 @@ export default function SummaryScreen({
                 </div>
               )}
               {phase === "error" && (
-                <button type="button" onClick={handlePrint} className="rounded-lg bg-emerald-700 px-6 py-3 font-bold text-white hover:bg-emerald-600">
-                  {language === "en" ? "Try printing again" : "Sulayi pag-imprinta pag-usab"}
-                </button>
+                <div className="text-center">
+                  <p role="alert" className="text-lg font-semibold text-yellow-300">
+                    {language === "en" ? "Could not print. Please ask staff for help." : "Dili ma-imprinta. Palihog pangayo og tabang sa kawani."}
+                  </p>
+                  <button type="button" onClick={handlePrint} className="mt-3 rounded-lg bg-emerald-700 px-6 py-3 font-bold text-white hover:bg-emerald-600">
+                    {language === "en" ? "Try printing again" : "Sulayi pag-imprinta pag-usab"}
+                  </button>
+                </div>
               )}
           </section>
         )}
@@ -561,7 +532,7 @@ export default function SummaryScreen({
 
             {phase === "done" && (
               <p className="text-3xl font-bold text-emerald-300 text-center">
-                {language === "en" ? "Ticket printed ✓ Please take your ticket." : "Na-imprinta na ang tiket ✓ Palihog kuhaa kini."}
+                {language === "en" ? "Ticket sent to printer ✓ Please take it when printed." : "Gipadala na ang tiket sa printer ✓ Palihog kuhaa kini inig-imprinta."}
               </p>
             )}
 

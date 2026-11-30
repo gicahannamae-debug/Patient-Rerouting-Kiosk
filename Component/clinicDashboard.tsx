@@ -237,6 +237,27 @@ function DetailTile({
   );
 }
 
+function ComplaintAnswers({
+  details,
+  emergency = false,
+}: {
+  details: Patient['chiefComplaints'][number]['details'];
+  emergency?: boolean;
+}) {
+  if (!details?.length) return null;
+
+  return (
+    <dl className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${emergency ? 'text-red-50' : 'text-slate-200'}`}>
+      {details.map((detail, index) => (
+        <div key={`${detail.label}-${index}`} className="min-w-0 rounded-lg border border-slate-700/70 bg-slate-950/50 px-3 py-2">
+          <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-400">{detail.label}</dt>
+          <dd className="mt-1 break-words text-sm font-semibold">{detail.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 // Expandable service-desk row for pending patients
 
 function CompactCard({
@@ -464,12 +485,21 @@ function PatientDetailsPopup({
                       </td>
                     </tr>
                   ) : patient.chiefComplaints.map((c, i) => (
-                    <tr key={i} className="border-t border-slate-800 text-slate-200">
-                      <td className="px-3 py-3">{c.complaint || "—"}</td>
-                      <td className="p-3">{c.duration || "—"}</td>
-                      <td className="p-3">{c.severity || "—"}</td>
-                      <td className="p-3">{c.location || "—"}</td>
-                    </tr>
+                    <React.Fragment key={i}>
+                      <tr className="border-t border-slate-800 text-slate-200">
+                        <td className="px-3 py-3">{c.complaint || "—"}</td>
+                        <td className="p-3">{c.duration || "—"}</td>
+                        <td className="p-3">{c.severity || "—"}</td>
+                        <td className="p-3">{c.location || "—"}</td>
+                      </tr>
+                      {c.details?.length ? (
+                        <tr className="border-t border-slate-800">
+                          <td colSpan={4} className="p-3">
+                            <ComplaintAnswers details={c.details} />
+                          </td>
+                        </tr>
+                      ) : null}
+                    </React.Fragment>
                   ))}
                 </tbody>
               </table>
@@ -694,15 +724,19 @@ function NowServingBanner({ patient, onFinish, onCallNext, hasWaiting }: {
                   </div>
                 ) : (
                   complaints.map((c, i) => (
-                    <div
-                      key={i}
-                      className="grid grid-cols-[2fr_1fr_1fr_1.5fr] gap-4 border-t border-cyan-800/40 px-4 py-3 text-base text-white"
-                    >
-                      <span className="font-semibold">{c.complaint || '—'}</span>
-                      <span>{c.duration || '—'}</span>
-                      <span>{c.severity !== '' && c.severity != null ? c.severity : '—'}</span>
-                      <span>{c.location || '—'}</span>
-                    </div>
+                    <React.Fragment key={i}>
+                      <div className="grid grid-cols-[2fr_1fr_1fr_1.5fr] gap-4 border-t border-cyan-800/40 px-4 py-3 text-base text-white">
+                        <span className="font-semibold">{c.complaint || '—'}</span>
+                        <span>{c.duration || '—'}</span>
+                        <span>{c.severity !== '' && c.severity != null ? c.severity : '—'}</span>
+                        <span>{c.location || '—'}</span>
+                      </div>
+                      {c.details?.length ? (
+                        <div className="border-t border-cyan-800/40 px-4 py-3">
+                          <ComplaintAnswers details={c.details} />
+                        </div>
+                      ) : null}
+                    </React.Fragment>
                   ))
                 )}
               </div>
@@ -1289,6 +1323,12 @@ function ClinicQueue({ clinic, allPatients, onUpdate, newlyAddedPatientIds }: {
                               />
                               <DetailTile label="Location" value={complaint.location || '—'} emergency={isEmergency} />
                             </dl>
+                            {complaint.details?.length ? (
+                              <div className="mt-4">
+                                <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Assessment answers</p>
+                                <ComplaintAnswers details={complaint.details} emergency={isEmergency} />
+                              </div>
+                            ) : null}
                           </div>
                         ))}
                       </div>
@@ -1786,7 +1826,32 @@ function CompletedPatientDetailsPopup({
           </div>
           <section className="overflow-hidden rounded-2xl border border-amber-800/70 bg-slate-900/70">
             <div className="flex items-center gap-2 border-b border-amber-900/60 bg-amber-950/30 px-4 py-3"><span className="h-5 w-1 rounded-full bg-amber-400" /><h3 className="font-black text-white">Chief Complaints</h3><span className="ml-auto rounded-full border border-amber-800/70 bg-amber-950/50 px-2.5 py-1 text-xs font-bold text-amber-200">{patient.chiefComplaints.length} recorded</span></div>
-            <div className="overflow-x-auto"><table className="w-full min-w-[500px] text-left text-sm"><thead className="bg-slate-800/90 text-xs uppercase tracking-wider text-slate-400"><tr><th className="px-3 py-2.5">Complaint</th><th className="p-3">Duration</th><th className="p-3">Severity</th><th className="p-3">Location</th></tr></thead><tbody>{patient.chiefComplaints.length === 0 ? <tr><td colSpan={4} className="p-5 text-center text-slate-400">No complaints recorded.</td></tr> : patient.chiefComplaints.map((c, i) => <tr key={i} className="border-t border-slate-800 text-slate-200"><td className="px-3 py-3">{c.complaint || '—'}</td><td className="p-3">{c.duration || '—'}</td><td className="p-3">{c.severity || '—'}</td><td className="p-3">{c.location || '—'}</td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[500px] text-left text-sm">
+                <thead className="bg-slate-800/90 text-xs uppercase tracking-wider text-slate-400">
+                  <tr><th className="px-3 py-2.5">Complaint</th><th className="p-3">Duration</th><th className="p-3">Severity</th><th className="p-3">Location</th></tr>
+                </thead>
+                <tbody>
+                  {patient.chiefComplaints.length === 0 ? (
+                    <tr><td colSpan={4} className="p-5 text-center text-slate-400">No complaints recorded.</td></tr>
+                  ) : patient.chiefComplaints.map((c, i) => (
+                    <React.Fragment key={i}>
+                      <tr className="border-t border-slate-800 text-slate-200">
+                        <td className="px-3 py-3">{c.complaint || '—'}</td>
+                        <td className="p-3">{c.duration || '—'}</td>
+                        <td className="p-3">{c.severity || '—'}</td>
+                        <td className="p-3">{c.location || '—'}</td>
+                      </tr>
+                      {c.details?.length ? (
+                        <tr className="border-t border-slate-800">
+                          <td colSpan={4} className="p-3"><ComplaintAnswers details={c.details} /></td>
+                        </tr>
+                      ) : null}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
           <section className="overflow-hidden rounded-2xl border border-cyan-800/70 bg-slate-900/70">
             <div className="flex items-center gap-2 border-b border-cyan-900/70 bg-cyan-950/30 px-4 py-3"><span className="h-5 w-1 rounded-full bg-cyan-400" /><h3 className="font-black text-white">Vital Signs</h3><span className="ml-auto text-xs font-semibold text-cyan-300">Clinical assessment</span></div>

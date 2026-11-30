@@ -32,6 +32,7 @@ export interface PrimaryClinicsPayload {
   clinic: ClinicOption;
   /** every answer: single = option id, multi = option ids, count = number */
   answers: Answers;
+  question_details: { id: string; label: string; value: string }[];
   /** pain scale 1-5, null when the complaint has no pain scale (name kept for compatibility) */
   severity: number | null;
   severity_label: string;
@@ -416,6 +417,13 @@ export default function PrimaryClinics({
       system_value: complaint.systemValue,
       clinic: category.clinic,
       answers,
+      question_details: complaint.questions
+        .map((question) => ({
+          id: question.id,
+          label: question.type === "count" ? question.short : question.text,
+          value: selectedText(question, raw),
+        }))
+        .filter((detail) => detail.value !== ""),
       severity: painInfo?.value ?? null,
       severity_label: painInfo?.label ?? "",
       summary_text: summaryParts.join(" · "),

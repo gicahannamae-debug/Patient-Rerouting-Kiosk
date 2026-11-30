@@ -53,21 +53,54 @@ service cloud.firestore {
         || (vitals.bp != null && criticalBloodPressure(vitals.bp));
     }
 
-    function validComplaint(complaint) {
-      return complaint is map
-        && complaint.keys().hasAll(['complaint', 'duration', 'severity', 'location'])
-        && complaint.keys().hasOnly(['complaint', 'duration', 'severity', 'location'])
-        && complaint.complaint is string
-        && complaint.complaint.size() > 0
-        && complaint.complaint.size() <= 180
-        && complaint.duration is string
-        && complaint.duration.size() > 0
-        && complaint.duration.size() <= 80
-        && complaint.severity is string
-        && complaint.severity.size() > 0
-        && complaint.severity.size() <= 40
-        && complaint.location is string
-        && complaint.location.size() <= 500;
+    // Optional string fields may be absent, but cannot be empty when present.
+    // The kiosk omits fields it did not collect.
+    function optionalString(map, key, maxLen) {
+      return !(key in map)
+        || (map[key] is string
+          && map[key].size() > 0
+          && map[key].size() <= maxLen);
+    }
+
+    function validDetail(detail) {
+      return detail is map
+        && detail.keys().hasAll(['label', 'value'])
+        && detail.keys().hasOnly(['label', 'value'])
+        && detail.label is string
+        && detail.label.size() > 0
+        && detail.label.size() <= 60
+        && detail.value is string
+        && detail.value.size() > 0
+        && detail.value.size() <= 300;
+    }
+
+    // Firestore rules have no loops, so check every index up to the list cap.
+    function validDetails(details) {
+      return details is list
+        && details.size() <= 10
+        && (details.size() < 1 || validDetail(details[0]))
+        && (details.size() < 2 || validDetail(details[1]))
+        && (details.size() < 3 || validDetail(details[2]))
+        && (details.size() < 4 || validDetail(details[3]))
+        && (details.size() < 5 || validDetail(details[4]))
+        && (details.size() < 6 || validDetail(details[5]))
+        && (details.size() < 7 || validDetail(details[6]))
+        && (details.size() < 8 || validDetail(details[7]))
+        && (details.size() < 9 || validDetail(details[8]))
+        && (details.size() < 10 || validDetail(details[9]));
+    }
+
+    function validComplaint(entry) {
+      return entry is map
+        && entry.keys().hasAll(['complaint'])
+        && entry.keys().hasOnly(['complaint', 'duration', 'severity', 'location', 'details'])
+        && entry.complaint is string
+        && entry.complaint.size() > 0
+        && entry.complaint.size() <= 180
+        && optionalString(entry, 'duration', 600)
+        && optionalString(entry, 'severity', 40)
+        && optionalString(entry, 'location', 500)
+        && (!('details' in entry) || validDetails(entry.details));
     }
 
     function validVitals(vitals) {

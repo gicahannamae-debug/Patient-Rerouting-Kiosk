@@ -36,6 +36,7 @@ export interface PatientComplaint {
   duration: string;
   severity: string | number;
   location: string;
+  details?: { label: string; value: string }[];
 }
 
 export interface QueuePatient {
@@ -143,25 +144,40 @@ export function parseQueuePatient(id: string, data: DocumentData): QueuePatient 
   }
 
   const chiefComplaints = data.chiefComplaints.map((complaint: unknown) => {
+    if (typeof complaint !== "object" || complaint === null) {
+      throw new Error(`Invalid patient record: ${id} contains an invalid complaint.`);
+    }
+    const complaintRecord = complaint as Record<string, unknown>;
+    const complaintText = complaintRecord.complaint;
+    const duration = complaintRecord.duration;
+    const severity = complaintRecord.severity;
+    const location = complaintRecord.location;
+    const details = complaintRecord.details;
+
     if (
-      typeof complaint !== "object" ||
-      complaint === null ||
-      !("complaint" in complaint) ||
-      !("duration" in complaint) ||
-      !("severity" in complaint) ||
-      !("location" in complaint) ||
-      typeof complaint.complaint !== "string" ||
-      typeof complaint.duration !== "string" ||
-      (typeof complaint.severity !== "string" && typeof complaint.severity !== "number") ||
-      typeof complaint.location !== "string"
+      typeof complaintText !== "string" ||
+      (duration !== undefined && typeof duration !== "string") ||
+      (severity !== undefined && typeof severity !== "string" && typeof severity !== "number") ||
+      (location !== undefined && typeof location !== "string") ||
+      (details !== undefined &&
+        (!Array.isArray(details) ||
+          details.some((detail: unknown) =>
+            typeof detail !== "object" ||
+            detail === null ||
+            !("label" in detail) ||
+            !("value" in detail) ||
+            typeof detail.label !== "string" ||
+            typeof detail.value !== "string"
+          )))
     ) {
       throw new Error(`Invalid patient record: ${id} contains an invalid complaint.`);
     }
     return {
-      complaint: complaint.complaint,
-      duration: complaint.duration,
-      severity: complaint.severity,
-      location: complaint.location,
+      complaint: complaintText,
+      duration: typeof duration === "string" ? duration : "",
+      severity: typeof severity === "string" || typeof severity === "number" ? severity : "",
+      location: typeof location === "string" ? location : "",
+      details: Array.isArray(details) ? details : [],
     };
   });
 
@@ -213,6 +229,19 @@ export async function createQueuePatient(input: NewQueuePatient): Promise<Create
   };
   const patientRef = doc(collection(db, "patients"));
   const counterRef = doc(db, "queueCounters", clinic);
+  const complaint = input.complaint;
+  const details = (complaint.details ?? []).filter(
+    detail => detail.label.trim().length > 0 && detail.value.trim().length > 0,
+  );
+  const storedComplaint = {
+    complaint: complaint.complaint,
+    ...(complaint.duration.trim() ? { duration: complaint.duration.trim() } : {}),
+    ...(String(complaint.severity).trim()
+      ? { severity: String(complaint.severity).trim() }
+      : {}),
+    ...(complaint.location.trim() ? { location: complaint.location.trim() } : {}),
+    details,
+  };
   const arrivedAt = new Date();
   let ticketCode = "";
   let queueNumber = 0;
@@ -239,7 +268,7 @@ export async function createQueuePatient(input: NewQueuePatient): Promise<Create
       ageGroup: input.ageGroup,
       sex: input.sex,
       contactNumber: input.contactNumber,
-      chiefComplaints: [input.complaint],
+      chiefComplaints: [storedComplaint],
       vitals: input.vitals,
       ...(input.emergencySource ? { emergencySource: input.emergencySource } : {}),
       category: input.category,
