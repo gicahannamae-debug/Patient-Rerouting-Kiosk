@@ -22,6 +22,7 @@ const MODE_STORAGE_KEY = "bica-printer-mode-v1";
 const BAUD_STORAGE_KEY = "bica-printer-baud-v1";
 const MIN_BAUD_RATE = 300;
 const MAX_BAUD_RATE = 115200;
+export const RAWBT_COOLDOWN_MS = 3000;
 
 interface SerialPortLike {
   writable: WritableStream<Uint8Array> | null;
@@ -146,6 +147,25 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+export async function prepareRawBtTicket(imageDataUrl: string): Promise<string> {
+  const bytes = await encodeReceiptPngToEscPos(imageDataUrl);
+  return `intent:base64,${bytesToBase64(bytes)}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
+}
+
+export function launchRawBtTicket(intentUrl: string): void {
+  if (typeof window === "undefined") {
+    throw new Error("RawBT can only be opened in a browser.");
+  }
+  window.location.href = intentUrl;
+}
+
+export function rawBtPrintResult(): PrintResult {
+  return {
+    message: "RawBT launch requested with ticket data. Paper output is not confirmed.",
+    messageCeb: "Gipadala ang hangyo sa RawBT uban sa datos sa tiket. Wala makumpirma kung nigawas ang papel.",
+  };
+}
+
 async function printPngInDialog(imageDataUrl: string): Promise<void> {
   if (typeof document === "undefined") {
     throw new Error("Browser printing is only available in a browser.");
@@ -263,11 +283,11 @@ export async function sendTicketToPrinter(
     }
 
     case "rawbt": {
-      const bytes = await encodeReceiptPngToEscPos(imageDataUrl);
+      const handoffUrl = await prepareRawBtTicket(imageDataUrl);
       return {
-        message: "Ticket data is ready. Open RawBT and confirm the print there; paper output is not confirmed.",
-        messageCeb: "Andam na ang datos sa tiket. Ablihi ang RawBT ug kumpirmaha didto ang pag-print; wala makumpirma kung nigawas ang papel.",
-        handoffUrl: `rawbt:base64,${bytesToBase64(bytes)}`,
+        message: "Ticket data is prepared for RawBT. Paper output is not confirmed.",
+        messageCeb: "Andam na ang datos sa tiket para sa RawBT. Wala makumpirma kung nigawas ang papel.",
+        handoffUrl,
       };
     }
 

@@ -38,8 +38,9 @@ storage and are used by kiosk tickets on the same origin.
   first print or test-print tap requests port permission; later prints reuse
   the permitted port. Default baud rate is 9600. Web Serial requires a
   supported browser and secure context.
-- **Tablet fallback:** creates a `rawbt:base64` link for the RawBT Android app.
-  Open the link and confirm printing in RawBT.
+- **Tablet fallback:** prepares ESC/POS data and launches RawBT directly from the
+  print button using an Android `intent:` URI. RawBT must be installed; paper
+  output is not confirmed. A small **Print again** action remains available.
 - **Local Windows:** sends ESC/POS bytes through `/api/print-ticket` to the
   local `KPOS_58 Printer` Windows queue as RAW data. This requires the Next.js
   server to run on the Windows computer connected to the printer; Vercel cannot

@@ -6,7 +6,16 @@ import type { KioskLanguage } from "@/lib/kioskLanguage";
 import PatientDemographicsForm from "@/Component/patientDemographics";
 import type { PatientDemographics } from "@/lib/patientDemographics";
 import { getAllowedPatientCareAreas, type PatientCareArea } from "@/lib/patientCareEligibility";
-import { sendTicketToPrinter, type PrintResult } from "@/lib/printTicket";
+import {
+  launchRawBtTicket,
+  loadPrinterSettings,
+  prepareRawBtTicket,
+  rawBtPrintResult,
+  RAWBT_COOLDOWN_MS,
+  sendTicketToPrinter,
+  type PrintResult,
+  type PrinterMode,
+} from "@/lib/printTicket";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -370,8 +379,55 @@ export default function CcRedflag({
   const [printError, setPrintError] = useState("");
   const [alertStatus, setAlertStatus] = useState<"pending" | "sent" | "failed">("sent");
   const [secondsUntilRestart, setSecondsUntilRestart] = useState(30);
+  const [printerMode, setPrinterMode] = useState<PrinterMode | null>(null);
+  const [rawBtPreparation, setRawBtPreparation] = useState<{
+    receiptUrl: string;
+    intentUrl?: string;
+    error?: string;
+  } | null>(null);
+  const [rawBtPreparationAttempt, setRawBtPreparationAttempt] = useState(0);
 
   const selectedCategory = CATEGORIES.find(c => c.id === categoryId) ?? null;
+  const rawBtMode = printerMode === "rawbt" && !onPrintEmergencyTicket;
+  const rawBtIntentUrl = rawBtPreparation?.receiptUrl === receiptUrl
+    ? rawBtPreparation.intentUrl
+    : undefined;
+  const rawBtPreparationError = rawBtPreparation?.receiptUrl === receiptUrl
+    ? rawBtPreparation.error
+    : undefined;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        setPrinterMode(loadPrinterSettings().mode);
+      } catch (error) {
+        console.error("Could not load printer settings for the emergency ticket.", error);
+        setPrinterMode("browser");
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (screenStep !== "erTicket" || !receiptUrl || printerMode !== "rawbt" || onPrintEmergencyTicket) return;
+    let active = true;
+    void prepareRawBtTicket(receiptUrl)
+      .then((intentUrl) => {
+        if (active) setRawBtPreparation({ receiptUrl, intentUrl });
+      })
+      .catch((error: unknown) => {
+        console.error("Could not prepare emergency ticket data for RawBT.", error);
+        if (active) {
+          setRawBtPreparation({
+            receiptUrl,
+            error: error instanceof Error ? error.message : "Could not prepare emergency ticket data for RawBT.",
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [onPrintEmergencyTicket, printerMode, rawBtPreparationAttempt, receiptUrl, screenStep]);
 
   const allowedCareAreas = getAllowedPatientCareAreas(patientDetails?.age, patientDetails?.gender);
   const visibleExperiences = selectedCategory
@@ -389,7 +445,18 @@ export default function CcRedflag({
       setPrintStatus("printing");
       setPrintError("");
       let result: PrintResult;
-      if (onPrintEmergencyTicket) {
+      if (rawBtMode) {
+        if (!rawBtIntentUrl) {
+          throw new Error(rawBtPreparationError || "RawBT ticket data is still preparing.");
+        }
+        launchRawBtTicket(rawBtIntentUrl);
+        await new Promise<void>((resolve) => window.setTimeout(resolve, RAWBT_COOLDOWN_MS));
+        result = rawBtPrintResult();
+        setPrintResult(result);
+        setSecondsUntilRestart(30);
+        setPrintStatus("sent");
+        return;
+      } else if (onPrintEmergencyTicket) {
         await onPrintEmergencyTicket({ ...data, imageDataUrl: url });
         result = {
           message: "Ticket handoff requested. Paper output is not confirmed.",
@@ -843,15 +910,14 @@ export default function CcRedflag({
                   {language === "en" ? printResult.message : printResult.messageCeb}
                 </p>
               )}
-              {printResult?.handoffUrl && (
-                <a
-                  href={printResult.handoffUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mx-auto mt-4 block w-full max-w-md rounded-lg bg-emerald-700 px-5 py-4 text-xl font-bold text-white hover:bg-emerald-600"
+              {rawBtMode && receiptUrl && alertData.patient && (
+                <button
+                  type="button"
+                  onClick={() => void doPrint(receiptUrl, { ...alertData, patient: alertData.patient! })}
+                  className="mx-auto mt-3 rounded-lg px-4 py-2 text-sm font-semibold text-emerald-200 underline hover:text-white"
                 >
-                  Open RawBT
-                </a>
+                  {language === "en" ? "Print again" : "I-imprinta pag-usab"}
+                </button>
               )}
               {secondsUntilRestart > 0 && (
                 <p className="mt-8 text-xl font-semibold text-cyan-300">
@@ -891,10 +957,29 @@ export default function CcRedflag({
                 <button
                   type="button"
                   onClick={() => void doPrint(receiptUrl, { ...alertData, patient: alertData.patient! })}
-                  className="inline-flex min-h-14 w-full max-w-md items-center justify-center gap-3 rounded-lg bg-emerald-700 px-6 py-3 text-xl font-bold text-white hover:bg-emerald-600"
+                  disabled={printerMode === null || (rawBtMode && !rawBtIntentUrl)}
+                  className="inline-flex min-h-14 w-full max-w-md items-center justify-center gap-3 rounded-lg bg-emerald-700 px-6 py-3 text-xl font-bold text-white hover:bg-emerald-600 disabled:cursor-wait disabled:opacity-50"
                 >
                   {language === "en" ? "Print ticket" : "I-imprinta ang tiket"}
                 </button>
+              )}
+              {printStatus === "idle" && rawBtMode && receiptUrl && !rawBtIntentUrl && (
+                <div className="text-center text-sm text-cyan-200">
+                  {rawBtPreparationError ? (
+                    <>
+                      <p role="alert">{rawBtPreparationError}</p>
+                      <button
+                        type="button"
+                        onClick={() => setRawBtPreparationAttempt((attempt) => attempt + 1)}
+                        className="mt-2 text-emerald-200 underline hover:text-white"
+                      >
+                        {language === "en" ? "Prepare ticket again" : "Andama pag-usab ang tiket"}
+                      </button>
+                    </>
+                  ) : (
+                    <p role="status">{language === "en" ? "Preparing RawBT ticket data…" : "Giandam ang datos sa tiket para sa RawBT…"}</p>
+                  )}
+                </div>
               )}
 
               {printStatus === "printing" && (
@@ -916,6 +1001,7 @@ export default function CcRedflag({
                   <button
                     type="button"
                     onClick={() => void doPrint(receiptUrl, { ...alertData, patient: alertData.patient! })}
+                    disabled={rawBtMode && !rawBtIntentUrl}
                     className="mt-3 rounded-lg bg-emerald-700 px-6 py-3 font-bold text-white hover:bg-emerald-600"
                   >
                     {language === "en" ? "Try printing again" : "Sulayi pag-imprinta pag-usab"}

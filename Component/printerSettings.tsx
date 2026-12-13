@@ -1,10 +1,14 @@
 "use client";
 
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import {
   createPrinterTestTicket,
   DEFAULT_PRINTER_SETTINGS,
+  launchRawBtTicket,
   loadPrinterSettings,
+  prepareRawBtTicket,
+  rawBtPrintResult,
+  RAWBT_COOLDOWN_MS,
   savePrinterSettings,
   sendTicketToPrinter,
   type PrinterMode,
@@ -19,7 +23,60 @@ export default function PrinterSettingsControl() {
   const [baudRateInput, setBaudRateInput] = useState(String(DEFAULT_PRINTER_SETTINGS.baudRate));
   const [testStatus, setTestStatus] = useState<"idle" | "sending" | "done" | "error">("idle");
   const [testMessage, setTestMessage] = useState("");
-  const [testHandoffUrl, setTestHandoffUrl] = useState<string | null>(null);
+  const [testPreparationAttempt, setTestPreparationAttempt] = useState(0);
+  const [preparedTest, setPreparedTest] = useState<{
+    mode: PrinterMode;
+    attempt: number;
+    imageDataUrl: string;
+    intentUrl: string;
+  } | null>(null);
+  const [testPreparationError, setTestPreparationError] = useState<{
+    mode: PrinterMode;
+    attempt: number;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!open || settings.mode !== "rawbt") return;
+    let active = true;
+    const mode = settings.mode;
+    const attempt = testPreparationAttempt;
+
+    void Promise.resolve()
+      .then(() => {
+        if (!active) return null;
+        const imageDataUrl = createPrinterTestTicket();
+        return prepareRawBtTicket(imageDataUrl).then((intentUrl) => ({ imageDataUrl, intentUrl }));
+      })
+      .then((prepared) => {
+        if (active && prepared) {
+          setPreparedTest({ mode, attempt, ...prepared });
+        }
+      })
+      .catch((error: unknown) => {
+        console.error("Could not prepare the RawBT test ticket.", error);
+        if (active) {
+          setTestPreparationError({
+            mode,
+            attempt,
+            message: error instanceof Error ? error.message : "Could not prepare the RawBT test ticket.",
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [open, settings.mode, testPreparationAttempt]);
+
+  const readyRawBtTest = preparedTest?.mode === settings.mode &&
+    preparedTest.attempt === testPreparationAttempt
+    ? preparedTest
+    : null;
+  const currentPreparationError = testPreparationError?.mode === settings.mode &&
+    testPreparationError.attempt === testPreparationAttempt
+    ? testPreparationError.message
+    : "";
 
   function showSettings() {
     try {
@@ -28,7 +85,7 @@ export default function PrinterSettingsControl() {
       setBaudRateInput(String(saved.baudRate));
       setTestStatus("idle");
       setTestMessage("");
-      setTestHandoffUrl(null);
+      setTestPreparationAttempt((attempt) => attempt + 1);
       setOpen(true);
     } catch (error) {
       setTestStatus("error");
@@ -44,7 +101,7 @@ export default function PrinterSettingsControl() {
       setSettings(next);
       setTestStatus("idle");
       setTestMessage("");
-      setTestHandoffUrl(null);
+      setTestPreparationAttempt((attempt) => attempt + 1);
     } catch (error) {
       setTestStatus("error");
       setTestMessage(error instanceof Error ? error.message : "Could not save printer settings.");
@@ -67,7 +124,6 @@ export default function PrinterSettingsControl() {
       setSettings(next);
       setTestStatus("idle");
       setTestMessage("");
-      setTestHandoffUrl(null);
     } catch (error) {
       setTestStatus("error");
       setTestMessage(error instanceof Error ? error.message : "Could not save printer settings.");
@@ -85,14 +141,23 @@ export default function PrinterSettingsControl() {
     const selectedSettings = { ...settings, baudRate };
     setTestStatus("sending");
     setTestMessage("");
-    setTestHandoffUrl(null);
     try {
       savePrinterSettings(selectedSettings);
       setSettings(selectedSettings);
+      if (selectedSettings.mode === "rawbt") {
+        if (!readyRawBtTest) {
+          throw new Error(currentPreparationError || "RawBT test ticket is still preparing.");
+        }
+        launchRawBtTicket(readyRawBtTest.intentUrl);
+        setTestMessage(rawBtPrintResult().message);
+        await new Promise<void>((resolve) => window.setTimeout(resolve, RAWBT_COOLDOWN_MS));
+        setTestStatus("done");
+        return;
+      }
+
       const result = await sendTicketToPrinter(createPrinterTestTicket(), selectedSettings);
       setTestStatus("done");
       setTestMessage(result.message);
-      setTestHandoffUrl(result.handoffUrl ?? null);
     } catch (error) {
       setTestStatus("error");
       setTestMessage(error instanceof Error ? error.message : "Printer test failed. Check the connection and try again.");
@@ -185,7 +250,7 @@ export default function PrinterSettingsControl() {
             )}
             {settings.mode === "rawbt" && (
               <p className="mt-4 text-sm text-slate-300">
-                Creates an ESC/POS handoff link. Open it on Android with RawBT installed and confirm the print in that app.
+                Prepares the ESC/POS ticket before the button is tapped, then opens RawBT directly. RawBT must be installed; paper output is not confirmed.
               </p>
             )}
             {settings.mode === "local-windows" && (
@@ -194,19 +259,43 @@ export default function PrinterSettingsControl() {
               </p>
             )}
 
-            <button
-              type="button"
-              onClick={() => void handleTestPrint()}
-              disabled={testStatus === "sending"}
-              className="mt-5 w-full rounded-xl bg-cyan-700 px-4 py-3 font-bold text-white hover:bg-cyan-600 disabled:cursor-wait disabled:opacity-60"
-            >
-              {testStatus === "sending"
-                ? "Sending test ticket..."
-                : testStatus === "error"
-                  ? "Retry test print"
-                  : "Test print"}
-            </button>
+            {testStatus === "done" && settings.mode === "rawbt" ? (
+              <button
+                type="button"
+                onClick={() => void handleTestPrint()}
+                className="mt-3 w-full rounded-lg px-4 py-2 text-sm font-semibold text-emerald-200 underline hover:text-white disabled:cursor-wait disabled:opacity-60"
+              >
+                Print again
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleTestPrint()}
+                disabled={testStatus === "sending" || (settings.mode === "rawbt" && !readyRawBtTest)}
+                className="mt-5 w-full rounded-xl bg-cyan-700 px-4 py-3 font-bold text-white hover:bg-cyan-600 disabled:cursor-wait disabled:opacity-60"
+              >
+                {testStatus === "sending"
+                  ? "Sending test ticket..."
+                  : settings.mode === "rawbt" && !readyRawBtTest
+                    ? "Preparing test ticket..."
+                    : testStatus === "error"
+                      ? "Retry test print"
+                      : "Test print"}
+              </button>
+            )}
 
+            {settings.mode === "rawbt" && !readyRawBtTest && currentPreparationError && (
+              <div className="mt-3 text-center text-sm text-red-200">
+                <p role="alert">{currentPreparationError}</p>
+                <button
+                  type="button"
+                  onClick={() => setTestPreparationAttempt((attempt) => attempt + 1)}
+                  className="mt-2 text-emerald-200 underline hover:text-white"
+                >
+                  Prepare test ticket again
+                </button>
+              </div>
+            )}
             {testMessage && (
               <p
                 role={testStatus === "error" ? "alert" : "status"}
@@ -216,16 +305,6 @@ export default function PrinterSettingsControl() {
               >
                 {testMessage}
               </p>
-            )}
-            {testHandoffUrl && (
-              <a
-                href={testHandoffUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3 block rounded-lg bg-emerald-700 px-4 py-3 text-center font-bold text-white hover:bg-emerald-600"
-              >
-                Open RawBT
-              </a>
             )}
           </section>
         </div>

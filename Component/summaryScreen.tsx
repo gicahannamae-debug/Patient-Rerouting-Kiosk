@@ -5,7 +5,15 @@ import KioskHeader from "@/Component/kioskHeader";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
 import type { PatientAgeGroup } from "@/lib/patientDemographics";
 import type { QueueLevel } from "@/lib/triage/queueLevels";
-import { sendTicketToPrinter, type PrintResult } from "@/lib/printTicket";
+import {
+  launchRawBtTicket,
+  loadPrinterSettings,
+  prepareRawBtTicket,
+  rawBtPrintResult,
+  sendTicketToPrinter,
+  type PrintResult,
+  type PrinterMode,
+} from "@/lib/printTicket";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -309,6 +317,13 @@ export default function SummaryScreen({
   const [printResult, setPrintResult] = useState<PrintResult | null>(null);
   const [printError, setPrintError] = useState("");
   const [secondsUntilRestart, setSecondsUntilRestart] = useState(30);
+  const [printerMode, setPrinterMode] = useState<PrinterMode | null>(null);
+  const [rawBtPreparation, setRawBtPreparation] = useState<{
+    receiptUrl: string;
+    intentUrl?: string;
+    error?: string;
+  } | null>(null);
+  const [rawBtPreparationAttempt, setRawBtPreparationAttempt] = useState(0);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -317,6 +332,39 @@ export default function SummaryScreen({
       mounted.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        setPrinterMode(loadPrinterSettings().mode);
+      } catch (error) {
+        console.error("Could not load printer settings for the ticket screen.", error);
+        setPrinterMode("browser");
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!receiptUrl || printerMode !== "rawbt" || onPrintTicket) return;
+    let active = true;
+    void prepareRawBtTicket(receiptUrl)
+      .then((intentUrl) => {
+        if (active) setRawBtPreparation({ receiptUrl, intentUrl });
+      })
+      .catch((error: unknown) => {
+        console.error("Could not prepare ticket data for RawBT.", error);
+        if (active) {
+          setRawBtPreparation({
+            receiptUrl,
+            error: error instanceof Error ? error.message : "Could not prepare ticket data for RawBT.",
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [onPrintTicket, printerMode, rawBtPreparationAttempt, receiptUrl]);
 
   useEffect(() => {
     if (!isCritical) return;
@@ -359,15 +407,28 @@ export default function SummaryScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(data), language]);
 
+  const rawBtMode = printerMode === "rawbt" && !onPrintTicket;
+  const rawBtIntentUrl = rawBtPreparation?.receiptUrl === receiptUrl
+    ? rawBtPreparation.intentUrl
+    : undefined;
+  const rawBtPreparationError = rawBtPreparation?.receiptUrl === receiptUrl
+    ? rawBtPreparation.error
+    : undefined;
+
   const handlePrint = useCallback(async () => {
-    if (!receiptUrl || phase === "printing" || phase === "done") return;
+    if (!receiptUrl || phase === "printing" || (phase === "done" && !rawBtMode)) return;
+    if (rawBtMode && !rawBtIntentUrl) return;
     setPhase("printing");
     setPrintError("");
 
     try {
       const minWait = new Promise<void>(r => setTimeout(r, PRINTING_SECONDS * 1000));
       let result: PrintResult;
-      if (onPrintTicket) {
+      if (rawBtMode && rawBtIntentUrl) {
+        launchRawBtTicket(rawBtIntentUrl);
+        result = rawBtPrintResult();
+        await minWait;
+      } else if (onPrintTicket) {
         await Promise.all([
           Promise.resolve(onPrintTicket({ queueCode, imageDataUrl: receiptUrl })),
           minWait,
@@ -383,7 +444,7 @@ export default function SummaryScreen({
       if (!mounted.current) return;
       setPrintResult(result);
       setPhase("done");
-      if (!isCritical && !result.handoffUrl) {
+      if (!isCritical && !rawBtMode && !result.handoffUrl) {
         setTimeout(() => {
           if (mounted.current) onFinish();
         }, DONE_SECONDS * 1000);
@@ -395,7 +456,7 @@ export default function SummaryScreen({
         setPhase("error");
       }
     }
-  }, [isCritical, onFinish, onPrintTicket, phase, queueCode, receiptUrl]);
+  }, [isCritical, onFinish, onPrintTicket, phase, queueCode, rawBtIntentUrl, rawBtMode, receiptUrl]);
 
   if (isCritical) {
     return (
@@ -423,15 +484,14 @@ export default function SummaryScreen({
                 {language === "en" ? printResult.message : printResult.messageCeb}
               </p>
             )}
-            {printResult?.handoffUrl && (
-              <a
-                href={printResult.handoffUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mx-auto mt-4 block w-full max-w-md rounded-lg bg-emerald-700 px-5 py-4 text-xl font-bold text-white hover:bg-emerald-600"
+            {rawBtMode && (
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="mx-auto mt-4 rounded-lg px-4 py-2 text-sm font-semibold text-emerald-200 underline hover:text-white"
               >
-                Open RawBT
-              </a>
+                {language === "en" ? "Print again" : "I-imprinta pag-usab"}
+              </button>
             )}
             {secondsUntilRestart > 0 && (
               <p className="mt-8 text-xl font-semibold text-cyan-300">
@@ -466,7 +526,7 @@ export default function SummaryScreen({
                 <button
                   type="button"
                   onClick={handlePrint}
-                  disabled={!receiptUrl}
+                  disabled={!receiptUrl || printerMode === null || (rawBtMode && !rawBtIntentUrl)}
                   className="inline-flex min-h-14 w-full max-w-md items-center justify-center gap-3 rounded-lg bg-emerald-700 px-6 py-3 text-xl font-bold text-white hover:bg-emerald-600 disabled:opacity-50"
                 >
                   <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -474,6 +534,24 @@ export default function SummaryScreen({
                   </svg>
                   {language === "en" ? "Print ticket" : "I-imprinta ang tiket"}
                 </button>
+              )}
+              {rawBtMode && !rawBtIntentUrl && receiptUrl && (
+                <div className="text-center text-sm text-cyan-200">
+                  {rawBtPreparationError ? (
+                    <>
+                      <p role="alert">{rawBtPreparationError}</p>
+                      <button
+                        type="button"
+                        onClick={() => setRawBtPreparationAttempt((attempt) => attempt + 1)}
+                        className="mt-2 text-emerald-200 underline hover:text-white"
+                      >
+                        {language === "en" ? "Prepare ticket again" : "Andama pag-usab ang tiket"}
+                      </button>
+                    </>
+                  ) : (
+                    <p role="status">{language === "en" ? "Preparing RawBT ticket data…" : "Giandam ang datos sa tiket para sa RawBT…"}</p>
+                  )}
+                </div>
               )}
               {phase === "printing" && (
                 <div role="status" className="w-full max-w-sm text-center">
@@ -576,15 +654,14 @@ export default function SummaryScreen({
                     ? language === "en" ? printResult.message : printResult.messageCeb
                     : "Ticket data sent. Paper output is not confirmed."}
                 </p>
-                {printResult?.handoffUrl && (
-                  <a
-                    href={printResult.handoffUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-4 inline-block rounded-xl bg-emerald-700 px-8 py-4 text-xl font-bold text-white hover:bg-emerald-600"
-                  >
-                    Open RawBT
-                  </a>
+                  {rawBtMode && (
+                    <button
+                      type="button"
+                      onClick={handlePrint}
+                      className="mt-3 rounded-lg px-4 py-2 text-sm font-semibold text-emerald-200 underline hover:text-white"
+                    >
+                      {language === "en" ? "Print again" : "I-imprinta pag-usab"}
+                    </button>
                 )}
               </div>
             )}
