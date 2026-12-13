@@ -25,22 +25,33 @@ The kiosk creates queue tickets in the `(default)` Standard Firestore database.
 The dashboard listens to the signed-in staff member's assigned clinic with a
 Firestore real-time query.
 
-### Local thermal ticket printing
+### Device printer modes
 
-Run the kiosk on the Windows laptop connected to the EM5820 printer. The
-`KPOS_58 Printer` Windows queue must be installed and online. Kiosk tickets are
-sent through `/api/print-ticket` as PNG images, converted to thresholded
-monochrome ESC/POS raster bands, and submitted to that queue as `RAW`; the
-Windows printer driver does not render the ticket image.
+Authenticated clinic staff can open **Printer settings** in the dashboard.
+The selected mode and serial baud rate are saved in that browser’s local
+storage and are used by kiosk tickets on the same origin.
 
-The route prints 24-row bands with a 30 ms delay, feeds three lines, and sends
-a partial-cut command. Adjust `BAND_ROWS` and `BAND_DELAY_MS` in
-`app/api/print-ticket/route.ts` if the printer needs different pacing. The
-standalone spooler worker is `scripts/spool-raw-escpos.ps1`; the independently
-runnable hardware test is `scripts/test-em5820-raw.ps1`.
+- **Laptop testing:** uses the browser print dialog and a ticket-only 58 mm
+  print page. Configure the connected USB printer’s Windows driver for 58 mm
+  paper.
+- **Tablet, USB-to-TTL:** uses Web Serial to send ESC/POS bytes directly. The
+  first print or test-print tap requests port permission; later prints reuse
+  the permitted port. Default baud rate is 9600. Web Serial requires a
+  supported browser and secure context.
+- **Tablet fallback:** creates a `rawbt:base64` link for the RawBT Android app.
+  Open the link and confirm printing in RawBT.
+- **Local Windows:** sends ESC/POS bytes through `/api/print-ticket` to the
+  local `KPOS_58 Printer` Windows queue as RAW data. This requires the Next.js
+  server to run on the Windows computer connected to the printer; Vercel cannot
+  access that queue.
 
-This printer service only works when the Next.js server runs locally on the
-Windows laptop. It does not print through a remote deployment.
+All thermal modes use the browser encoder in `lib/print/escpos.ts`: 384-pixel
+receipt width, threshold 128, 24-row raster bands, three-line feed, and partial
+cut. The local Windows route only forwards encoded bytes to
+`scripts/spool-raw-escpos.ps1`. The dashboard’s **Test print** button sends a
+standalone sample ticket. A successful handoff means data was sent/accepted;
+the browser cannot confirm that paper physically printed. Retry manually after
+checking the printer to avoid duplicate tickets.
 
 ### Firebase setup
 

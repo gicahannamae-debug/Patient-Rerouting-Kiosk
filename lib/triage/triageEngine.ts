@@ -2,6 +2,7 @@
 import type {
   Answers, Category, ClinicOption, Complaint, Cond, Level, QueueEntry, Range, TriageResult, Vitals,
 } from "./types";
+import { compareQueueEntries } from "./queueLevels";
 
 export const LEVEL_RANK: Record<Level, number> = { URGENT: 0, PRIORITY: 1, REGULAR: 2 };
 
@@ -67,10 +68,10 @@ export function effectiveLevel(e: QueueEntry, now = Date.now()): Level {
 /** URGENT first, then PRIORITY, then REGULAR; first-come-first-served inside each level. */
 export function sortQueue(entries: QueueEntry[], now = Date.now()): QueueEntry[] {
   return [...entries].sort(
-    (a, b) =>
-      LEVEL_RANK[effectiveLevel(a, now)] - LEVEL_RANK[effectiveLevel(b, now)] ||
-      a.arrivedAt - b.arrivedAt ||
-      a.id.localeCompare(b.id),
+    (a, b) => compareQueueEntries(
+      { level: effectiveLevel(a, now), createdAt: a.arrivedAt, id: a.id },
+      { level: effectiveLevel(b, now), createdAt: b.arrivedAt, id: b.id },
+    ),
   );
 }
 

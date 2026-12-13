@@ -15,6 +15,7 @@ import {
 import { db } from "@/lib/firebase";
 import type { ClinicOption } from "@/Component/primaryClinics";
 import type { PatientAgeGroup } from "@/lib/patientDemographics";
+import type { QueueLevelReason } from "@/lib/triage/queueLevels";
 
 export type ClinicCode = "SUR" | "PED" | "OBG" | "IM" | "ER";
 export type PatientCategory = "EMERGENCY" | "URGENT" | "PRIORITY" | "REGULAR";
@@ -71,6 +72,7 @@ export interface NewQueuePatient {
   vitals: PatientVitals;
   emergencySource?: "RED_FLAG";
   category: PatientCategory;
+  triageReason: QueueLevelReason;
 }
 
 export interface CreatedQueueTicket {
@@ -233,6 +235,20 @@ export async function createQueuePatient(input: NewQueuePatient): Promise<Create
   const details = (complaint.details ?? []).filter(
     detail => detail.label.trim().length > 0 && detail.value.trim().length > 0,
   );
+  const rationale = `Final level reason: ${input.triageReason}`;
+  const rationaleIndex = details.findIndex(detail => detail.label === "Triage rationale");
+  if (rationaleIndex >= 0) {
+    const existing = details[rationaleIndex];
+    details[rationaleIndex] = {
+      ...existing,
+      value: `${rationale}; ${existing.value}`.slice(0, 300),
+    };
+  } else {
+    if (details.length >= 10) {
+      throw new Error("Too many complaint details to save the triage reason.");
+    }
+    details.push({ label: "Triage rationale", value: rationale });
+  }
   const storedComplaint = {
     complaint: complaint.complaint,
     ...(complaint.duration.trim() ? { duration: complaint.duration.trim() } : {}),

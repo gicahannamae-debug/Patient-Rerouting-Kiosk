@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { FirebaseError } from "firebase/app";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
+import PrinterSettingsControl from "@/Component/printerSettings";
 import {
   CalendarClock,
   Search,
@@ -26,6 +27,7 @@ import {
   type PatientVitals as Vitals,
   type QueuePatient as Patient,
 } from "@/lib/patientRecords";
+import { compareQueueEntries } from "@/lib/triage/queueLevels";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -93,13 +95,27 @@ const CAT_STYLE: Record<Category, { bg: string; text: string; badge: string; lab
   REGULAR: { bg: 'bg-green-500', text: 'text-white', badge: 'bg-green-500 text-white', label: 'REGULAR (R)' },
 };
 
+function comparePatientsByQueue(a: Patient, b: Patient): number {
+  const aCreatedAt = Date.parse(a.arrivedAt);
+  const bCreatedAt = Date.parse(b.arrivedAt);
+  return compareQueueEntries(
+    {
+      level: a.category,
+      createdAt: Number.isFinite(aCreatedAt) ? aCreatedAt : 0,
+      queueNumber: a.queueNumber,
+      id: a.id,
+    },
+    {
+      level: b.category,
+      createdAt: Number.isFinite(bCreatedAt) ? bCreatedAt : 0,
+      queueNumber: b.queueNumber,
+      id: b.id,
+    },
+  );
+}
+
 function sortQueue(patients: Patient[]): Patient[] {
-  return [...patients].sort((a, b) => {
-    const ao = CAT_ORDER.indexOf(a.category);
-    const bo = CAT_ORDER.indexOf(b.category);
-    if (ao !== bo) return ao - bo;
-    return a.queueNumber - b.queueNumber;
-  });
+  return [...patients].sort(comparePatientsByQueue);
 }
 
 // Queue entries remain waiting until clinic staff explicitly call the next patient.
@@ -293,6 +309,11 @@ function CompactCard({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <p className="truncate font-bold text-white">{patient.name}</p>
+              {patient.category === "PRIORITY" && (
+                <span className="rounded-md border border-cyan-700 bg-cyan-950 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-cyan-200">
+                  Priority
+                </span>
+              )}
               {isNew && <span className="rounded-full border border-emerald-400/50 bg-emerald-400/15 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-emerald-300">New</span>}
             </div>
 
@@ -839,8 +860,7 @@ function ClinicQueue({ clinic, allPatients, onUpdate, newlyAddedPatientIds }: {
   // Latest arrivals are shown first by default. Priority sorting is available when staff need it.
   const filteredWaiting = [...matchingWaiting].sort((a, b) => {
     if (sortOrder === 'PRIORITY') {
-      const categoryDifference = CAT_ORDER.indexOf(a.category) - CAT_ORDER.indexOf(b.category);
-      return categoryDifference || a.queueNumber - b.queueNumber;
+      return comparePatientsByQueue(a, b);
     }
     const aTime = new Date(a.arrivedAt || 0).getTime();
     const bTime = new Date(b.arrivedAt || 0).getTime();
@@ -1942,7 +1962,7 @@ function PatientHistoryPage({ clinic, patients, onBack }: { clinic: Clinic; pati
     return true;
   }).sort((a, b) => {
     if (sort === 'PRIORITY') {
-      const priority = CAT_ORDER.indexOf(a.category) - CAT_ORDER.indexOf(b.category);
+      const priority = comparePatientsByQueue(a, b);
       if (priority !== 0) return priority;
     }
     const aTime = new Date(a.completedAt ?? 0).getTime();
@@ -2514,6 +2534,7 @@ export default function ClinicDashboard() {
             <p className="text-sm text-slate-400">Live clinic queue · Staff-controlled patient calling</p>
           </div>
           <div className="flex items-center gap-3">
+            <PrinterSettingsControl />
             <button
               type="button"
               onClick={() => {

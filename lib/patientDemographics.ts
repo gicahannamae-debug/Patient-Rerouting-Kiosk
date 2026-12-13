@@ -11,6 +11,17 @@ export interface PatientDemographics {
   contactNumber: string;
 }
 
+export function getPatientAgeGroup(age: number): PatientAgeGroup {
+  if (!Number.isInteger(age) || age < 0 || age > 150) {
+    throw new Error("Age must be a whole number between 0 and 150.");
+  }
+  if (age === 0) return "INFANT";
+  if (age <= 11) return "CHILD";
+  if (age <= 17) return "ADOLESCENT";
+  if (age <= 59) return "ADULT";
+  return "SENIOR";
+}
+
 export function classifyPatientAge(value: number, unit: PatientAgeUnit): {
   age: number;
   ageDisplay: string;
@@ -36,10 +47,6 @@ export function classifyPatientAge(value: number, unit: PatientAgeUnit): {
   return {
     age: value,
     ageDisplay: `${value} ${value === 1 ? "year" : "years"}`,
-    ageGroup:
-      value <= 11 ? "CHILD"
-        : value <= 17 ? "ADOLESCENT"
-          : value <= 59 ? "ADULT"
-            : "SENIOR",
+    ageGroup: getPatientAgeGroup(value),
   };
 }

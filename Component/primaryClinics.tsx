@@ -5,6 +5,8 @@ import type { KioskLanguage } from "@/lib/kioskLanguage";
 import { CATEGORIES, PAIN_SCALE } from "@/lib/triage/clinicRouting.data";
 import { evaluateTriage, LEVEL_RANK, validateRouting } from "@/lib/triage/triageEngine";
 import { textForLanguage } from "@/lib/triage/cebuano";
+import { getAllowedPatientCareAreas, type PatientCareArea } from "@/lib/patientCareEligibility";
+import { getVisibleComplaints, getVisibleQuestionOptions } from "@/lib/triage/patientComplaintVisibility";
 import type {
   Answers, Category, ClinicOption, Complaint, CountQuestion, Level, Question, Vitals,
 } from "@/lib/triage/types";
@@ -19,6 +21,13 @@ if (process.env.NODE_ENV !== "production") {
 
 type StepKey = "category" | "complaint" | "details" | "severity";
 type Raw = Record<string, string | string[]>; // UI state: count answers are kept as strings while typing
+
+const CARE_AREA_BY_CLINIC: Record<ClinicOption, PatientCareArea> = {
+  "General Surgery": "surgery",
+  "Internal Medicine": "adult",
+  "OB-GYNE": "women",
+  Pediatrics: "pediatrics",
+};
 
 export interface PrimaryClinicsPayload {
   group_id: string;
@@ -142,7 +151,9 @@ function SummaryPanel({
 }
 
 // ─── STEP: CATEGORY ──────────────────────────────────────────────────────────
-function StepCategory({ onSelect, language }: { onSelect: (c: Category) => void; language: KioskLanguage }) {
+function StepCategory({
+  categories, onSelect, language,
+}: { categories: Category[]; onSelect: (c: Category) => void; language: KioskLanguage }) {
   return (
     <div className="flex flex-col gap-5">
       <div>
@@ -150,7 +161,7 @@ function StepCategory({ onSelect, language }: { onSelect: (c: Category) => void;
         <p className="mt-1 text-base text-cyan-300">{textForLanguage("Choose the group that best describes your concern.", language)}</p>
       </div>
       <div className="grid grid-cols-2 gap-4">
-        {CATEGORIES.map((c) => (
+        {categories.map((c) => (
           <button key={c.id} type="button" onClick={() => onSelect(c)}
             className="group cursor-pointer rounded-xl border-2 border-cyan-800 bg-cyan-950 px-6 py-7 text-left transition-all hover:border-orange-300 hover:bg-[#0e4f68]">
             <p className="mb-2 text-4xl">{c.icon}</p>
@@ -164,7 +175,9 @@ function StepCategory({ onSelect, language }: { onSelect: (c: Category) => void;
 }
 
 // ─── STEP: COMPLAINT ─────────────────────────────────────────────────────────
-function StepComplaint({ category, onSelect, language }: { category: Category; onSelect: (c: Complaint) => void; language: KioskLanguage }) {
+function StepComplaint({
+  category, complaints, onSelect, language,
+}: { category: Category; complaints: Complaint[]; onSelect: (c: Complaint) => void; language: KioskLanguage }) {
   return (
     <div className="flex flex-col gap-5">
       <div>
@@ -173,7 +186,7 @@ function StepComplaint({ category, onSelect, language }: { category: Category; o
         <p className="mt-1 text-base text-cyan-300">{textForLanguage("Choose the one that bothers you the most.", language)}</p>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        {category.complaints.map((c) => (
+        {complaints.map((c) => (
           <button key={c.id} type="button" onClick={() => onSelect(c)}
             className="group cursor-pointer rounded-xl border-2 border-cyan-800 bg-cyan-950 px-5 py-5 text-left transition-all hover:border-orange-300 hover:bg-[#0e4f68]">
             <p className="text-base font-bold leading-snug text-white group-hover:text-orange-100">{textForLanguage(c.label, language)}</p>
@@ -238,8 +251,15 @@ function NumberKeypad({
 }
 
 function StepQuestions({
-  complaint, raw, onChange, language,
-}: { complaint: Complaint; raw: Raw; onChange: (id: string, v: string | string[]) => void; language: KioskLanguage }) {
+  complaint, raw, onChange, language, patientAge, patientSex,
+}: {
+  complaint: Complaint;
+  raw: Raw;
+  onChange: (id: string, v: string | string[]) => void;
+  language: KioskLanguage;
+  patientAge?: number;
+  patientSex?: string;
+}) {
   const [keypadFor, setKeypadFor] = useState<string | null>(null);
   const optionClass = (on: boolean) =>
     `cursor-pointer rounded-xl border-2 px-4 py-3 text-left text-base font-bold transition-all ${on
@@ -254,59 +274,63 @@ function StepQuestions({
         <p className="mt-1 text-base text-cyan-300">{textForLanguage("Answer each question below.", language)}</p>
       </div>
 
-      {complaint.questions.map((q) => (
-        <div key={q.id} className="rounded-xl border-2 border-cyan-800 bg-cyan-900 p-5">
-          <p className="mb-3 text-lg font-bold text-white">{textForLanguage(q.text, language)}</p>
+      {complaint.questions.map((q) => {
+        const options = getVisibleQuestionOptions(complaint.id, q, patientAge, patientSex);
+        return (
+          <div key={q.id} className="rounded-xl border-2 border-cyan-800 bg-cyan-900 p-5">
+            <p className="mb-3 text-lg font-bold text-white">{textForLanguage(q.text, language)}</p>
 
-          {q.type === "count" && (
-            <>
-              <div className="flex items-center gap-3">
-                <input type="text" inputMode="none" readOnly value={(raw[q.id] as string) ?? ""}
-                  onClick={() => setKeypadFor(q.id)} placeholder={textForLanguage("Tap to enter", language)}
-                  aria-label={textForLanguage(q.text, language)} className={numberInputClass} />
-                <span className="text-xl font-semibold text-cyan-300">{textForLanguage(q.unit, language)}</span>
-              </div>
-              {keypadFor === q.id && (
-                <NumberKeypad q={q} value={(raw[q.id] as string) ?? ""} onChange={(v) => onChange(q.id, v)}
-                  onClose={() => setKeypadFor(null)} language={language} />
-              )}
-            </>
-          )}
-
-          {q.type === "single" && (
-            <div className="grid grid-cols-2 gap-2">
-              {q.options.map((o) => (
-                <button key={o.id} type="button" onClick={() => onChange(q.id, o.id)} className={optionClass(raw[q.id] === o.id)}>
-                  <span className="flex items-center justify-between gap-2">
-                    <span>{textForLanguage(o.label, language)}</span>{raw[q.id] === o.id && <span>✓</span>}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {q.type === "multi" && (
-            <div className="grid grid-cols-2 gap-2">
-              {q.options.map((o) => {
-                const sel = (raw[q.id] as string[] | undefined) ?? [];
-                const on = sel.includes(o.id);
-                return (
-                  <button key={o.id} type="button" className={optionClass(on)}
-                    onClick={() => onChange(q.id, on ? sel.filter((x) => x !== o.id) : [...sel, o.id])}>
+            {q.type === "single" && (
+              <div className="grid grid-cols-2 gap-2">
+                {options.map((o) => (
+                  <button key={o.id} type="button" onClick={() => onChange(q.id, o.id)} className={optionClass(raw[q.id] === o.id)}>
                     <span className="flex items-center justify-between gap-2">
-                      <span>{textForLanguage(o.label, language)}</span>{on && <span>✓</span>}
+                      <span>{textForLanguage(o.label, language)}</span>{raw[q.id] === o.id && <span>✓</span>}
                     </span>
                   </button>
-                );
-              })}
-              <button type="button" onClick={() => onChange(q.id, [])}
-                className={optionClass(Array.isArray(raw[q.id]) && (raw[q.id] as string[]).length === 0)}>
-                {textForLanguage("None of these", language)}
-              </button>
-            </div>
-          )}
-        </div>
-      ))}
+                ))}
+              </div>
+            )}
+
+            {q.type === "multi" && (
+              <div className="grid grid-cols-2 gap-2">
+                {options.map((o) => {
+                  const sel = (raw[q.id] as string[] | undefined) ?? [];
+                  const on = sel.includes(o.id);
+                  return (
+                    <button key={o.id} type="button" className={optionClass(on)}
+                      onClick={() => onChange(q.id, on ? sel.filter((x) => x !== o.id) : [...sel, o.id])}>
+                      <span className="flex items-center justify-between gap-2">
+                        <span>{textForLanguage(o.label, language)}</span>{on && <span>✓</span>}
+                      </span>
+                    </button>
+                  );
+                })}
+                <button type="button" onClick={() => onChange(q.id, [])}
+                  className={optionClass(Array.isArray(raw[q.id]) && (raw[q.id] as string[]).length === 0)}>
+                  {textForLanguage("None of these", language)}
+                </button>
+              </div>
+            )}
+
+            {q.type === "count" && (
+              <>
+                <div className="flex items-center gap-3">
+                  <input type="text" autoComplete="off" inputMode="none" readOnly value={(raw[q.id] as string) ?? ""}
+                    onClick={() => setKeypadFor(q.id)} placeholder={textForLanguage("Tap to enter", language)}
+                    aria-label={textForLanguage(q.text, language)} className={numberInputClass} />
+                  <span className="text-xl font-semibold text-cyan-300">{textForLanguage(q.unit, language)}</span>
+                </div>
+                {keypadFor === q.id && (
+                  <NumberKeypad q={q} value={(raw[q.id] as string) ?? ""} onChange={(v) => onChange(q.id, v)}
+                    onClose={() => setKeypadFor(null)} language={language} />
+                )}
+              </>
+            )}
+
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -351,6 +375,12 @@ interface PrimaryClinicsProps {
   vitals?: Vitals;
   /** patient age in years; used by rules that depend on age */
   patientAge?: number;
+  /** Whether the age value came from a valid collected demographic */
+  patientAgeIsKnown?: boolean;
+  /** patient sex from the existing registration details */
+  patientSex?: string;
+  /** patient's birth date, used to identify infants younger than one month */
+  patientBirthdate?: string;
   onLogout?: () => void;
   onProceed?: (payload: PrimaryClinicsPayload) => void | Promise<void>;
   onNavigateStep?: (step: number) => void;
@@ -358,7 +388,7 @@ interface PrimaryClinicsProps {
 }
 
 export default function PrimaryClinics({
-  language, vitals, patientAge, onLogout, onProceed, onNavigateStep, onNavigateVitalPart,
+  language, vitals, patientAge, patientAgeIsKnown, patientSex, patientBirthdate, onLogout, onProceed, onNavigateStep, onNavigateVitalPart,
 }: PrimaryClinicsProps) {
   const [stepKey, setStepKey] = useState<StepKey>("category");
   const [category, setCategory] = useState<Category | null>(null);
@@ -367,6 +397,18 @@ export default function PrimaryClinics({
   const [pain, setPain] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState("");
+
+  const allowedCareAreas = getAllowedPatientCareAreas(
+    patientAgeIsKnown === false ? undefined : patientAge,
+    patientSex,
+  );
+  const demographicAge = patientAgeIsKnown === false ? undefined : patientAge;
+  const visibleCategories = CATEGORIES.filter(
+    (item) => !allowedCareAreas || allowedCareAreas.has(CARE_AREA_BY_CLINIC[item.clinic]),
+  );
+  const visibleComplaints = category
+    ? getVisibleComplaints(category.complaints, demographicAge, patientSex, patientBirthdate)
+    : [];
 
   const steps = stepsFor(complaint);
   const stepIdx = steps.indexOf(stepKey);
@@ -465,10 +507,13 @@ export default function PrimaryClinics({
 
         <div className="flex w-[72rem] max-w-full flex-row gap-6 rounded-2xl bg-cyan-900 px-8 py-8">
           <div className="min-w-0 flex-1">
-            {stepKey === "category" && <StepCategory onSelect={selectCategory} language={language} />}
-            {stepKey === "complaint" && category && <StepComplaint category={category} onSelect={selectComplaint} language={language} />}
+            {stepKey === "category" && <StepCategory categories={visibleCategories} onSelect={selectCategory} language={language} />}
+            {stepKey === "complaint" && category && (
+              <StepComplaint category={category} complaints={visibleComplaints} onSelect={selectComplaint} language={language} />
+            )}
             {stepKey === "details" && complaint && (
               <StepQuestions complaint={complaint} raw={raw} language={language}
+                patientAge={demographicAge} patientSex={patientSex}
                 onChange={(id, v) => setRaw((prev) => ({ ...prev, [id]: v }))} />
             )}
             {stepKey === "severity" && complaint && <StepPain complaint={complaint} pain={pain} onSelect={setPain} language={language} />}
@@ -487,8 +532,7 @@ export default function PrimaryClinics({
                   className={`rounded-xl px-5 py-3 text-base font-bold transition-all ${canContinue && !isSubmitting
                     ? "cursor-pointer bg-orange-50 text-cyan-950 hover:bg-orange-100"
                     : "cursor-not-allowed bg-cyan-800 text-cyan-500"}`}>
-                  {isSubmitting ? textForLanguage("Saving patient…", language)
-                    : textForLanguage(isLastStep ? "Proceed →" : "Continue →", language)}
+                  {textForLanguage(isLastStep ? "Proceed →" : "Continue →", language)}
                 </button>
               )}
               <button type="button" onClick={handleReset}

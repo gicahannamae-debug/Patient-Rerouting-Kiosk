@@ -4,7 +4,7 @@
 import React, { useState } from "react";
 import KioskHeader from "@/Component/kioskHeader";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
-import type { PatientAgeGroup } from "@/lib/patientDemographics";
+import { getPatientAgeGroup, type PatientAgeGroup } from "@/lib/patientDemographics";
 
 export interface PatientInfoValues {
   lastName: string;
@@ -152,6 +152,8 @@ export default function PatientInformation({
       religion: values.religion.trim(),
       pregnant: values.gender === "FEMALE" && values.pregnant,
       age,
+      ageDisplay: `${age} ${age === "1" ? "year" : "years"}`,
+      ageGroup: getPatientAgeGroup(Number(age)),
     };
 
     // Pass validated values to the parent component.
@@ -179,6 +181,7 @@ export default function PatientInformation({
 
         <form
           onSubmit={handleSubmit}
+          autoComplete="off"
           className="w-full max-w-6xl space-y-6 rounded-2xl border border-cyan-700 bg-cyan-900 p-5 shadow-xl sm:p-8"
         >
           {/* Personal information */}
@@ -189,13 +192,17 @@ export default function PatientInformation({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
-                <label className={labelClass} htmlFor="lastName">
+                <label className={labelClass} htmlFor="bica-kiosk-patient-4c91-last">
                   {language === "en" ? "Last Name *" : "Apelyido *"}
                 </label>
                 <input
-                  id="lastName"
-                  name="lastName"
+                  id="bica-kiosk-patient-4c91-last"
+                  name="bicaKioskPatient4c91Last"
                   required
+                  autoComplete="new-password"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   maxLength={100}
                   value={values.lastName}
                   onChange={(e) => updateField("lastName", sanitizeName(e.target.value))}
@@ -205,13 +212,17 @@ export default function PatientInformation({
               </div>
 
               <div>
-                <label className={labelClass} htmlFor="firstName">
+                <label className={labelClass} htmlFor="bica-kiosk-patient-4c91-first">
                   {language === "en" ? "First Name *" : "Ngalan *"}
                 </label>
                 <input
-                  id="firstName"
-                  name="firstName"
+                  id="bica-kiosk-patient-4c91-first"
+                  name="bicaKioskPatient4c91First"
                   required
+                  autoComplete="new-password"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   maxLength={100}
                   value={values.firstName}
                   onChange={(e) =>
@@ -224,13 +235,16 @@ export default function PatientInformation({
 
 
               <div>
-                <label className={labelClass} htmlFor="middleName">
+                <label className={labelClass} htmlFor="bica-kiosk-patient-4c91-middle">
                   {language === "en" ? "Middle Name" : "Tunga nga Ngalan"}
                 </label>
                 <input
-                  id="middleName"
-                  name="middleName"
-                  autoComplete="additional-name"
+                  id="bica-kiosk-patient-4c91-middle"
+                  name="bicaKioskPatient4c91Middle"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   maxLength={100}
                   value={values.middleName}
                   onChange={(e) =>
@@ -292,6 +306,7 @@ export default function PatientInformation({
                   name="birthdate"
                   type="date"
                   required
+                  autoComplete="off"
                   max={new Date().toLocaleDateString("en-CA")}
                   value={values.birthdate}
                   onChange={(e) => {
@@ -315,6 +330,7 @@ export default function PatientInformation({
                   id="age"
                   name="age"
                   type="number"
+                  autoComplete="off"
                   readOnly
                   value={values.age}
                   className={`${inputClass} cursor-not-allowed bg-stone-200`}
@@ -416,8 +432,12 @@ export default function PatientInformation({
                   {language === "en" ? "Birthplace" : "Dapit nga Natawhan"}
                 </label>
                 <input
-                  id="birthplace"
-                  name="birthplace"
+                  id="bica-kiosk-patient-4c91-birthplace"
+                  name="bicaKioskPatient4c91Birthplace"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   maxLength={200}
                   value={values.birthplace}
                   onChange={(e) =>
@@ -433,8 +453,12 @@ export default function PatientInformation({
                   {language === "en" ? "Religion" : "Relihiyon"}
                 </label>
                 <input
-                  id="religion"
-                  name="religion"
+                  id="bica-kiosk-patient-4c91-religion"
+                  name="bicaKioskPatient4c91Religion"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   maxLength={100}
                   value={values.religion}
                   onChange={(e) =>
@@ -486,9 +510,12 @@ export default function PatientInformation({
                   {language === "en" ? "Complete Address" : "Kompletong Address"}
                 </label>
                 <textarea
-                  id="address"
-                  name="address"
-                  autoComplete="street-address"
+                  id="bica-kiosk-patient-4c91-address"
+                  name="bicaKioskPatient4c91Address"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   maxLength={500}
                   rows={2}
                   value={values.address}

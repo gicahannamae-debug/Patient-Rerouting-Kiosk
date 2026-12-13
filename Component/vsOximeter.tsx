@@ -2,37 +2,32 @@
 import React, { useMemo, useState } from "react";
 import KioskHeader from "@/Component/kioskHeader";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
-
-export type VitalQueue = "ER" | "URGENT" | "NORMAL";
-export type QueueColor = "red" | "orange" | "green" | "yellow";
-type Severity = "CRITICAL" | "BORDERLINE" | "NORMAL";
+import { getHighestQueueLevel, type VitalLevel } from "@/lib/triage/queueLevels";
 
 type VitalCategory = {
   label: string;
   range: string;
   min: number; // inclusive
   max: number; // exclusive
-  severity: Severity;
+  level: VitalLevel;
 };
 
 // Clinic-side only. These labels are never shown to the patient.
 const SPO2_CATEGORIES: VitalCategory[] = [
-  { label: "Critically Low", range: "< 90%", min: 0, max: 90, severity: "CRITICAL" },
-  { label: "Borderline Low", range: "90% – 94%", min: 90, max: 95, severity: "BORDERLINE" },
-  { label: "Normal", range: "95% – 100%", min: 95, max: 101, severity: "NORMAL" },
+  { label: "Critically Low", range: "< 90%", min: 0, max: 90, level: "EMERGENCY" },
+  { label: "Borderline Low", range: "90% – 94%", min: 90, max: 95, level: "URGENT" },
+  { label: "Normal", range: "95% – 100%", min: 95, max: 101, level: "REGULAR" },
 ];
 
 const HR_CATEGORIES: VitalCategory[] = [
   // Assumption: 40–49 had no row, so it is treated as Critically Low.
-  { label: "Critically Low", range: "< 50 bpm", min: 0, max: 50, severity: "CRITICAL" },
-  { label: "Borderline Low", range: "50 – 59 bpm", min: 50, max: 60, severity: "BORDERLINE" },
-  { label: "Normal", range: "60 – 100 bpm", min: 60, max: 101, severity: "NORMAL" },
+  { label: "Critically Low", range: "< 50 bpm", min: 0, max: 50, level: "EMERGENCY" },
+  { label: "Borderline Low", range: "50 – 59 bpm", min: 50, max: 60, level: "URGENT" },
+  { label: "Normal", range: "60 – 100 bpm", min: 60, max: 101, level: "REGULAR" },
   // Assumption: 101–120 had no row, so it is treated as Borderline High (urgent).
-  { label: "Borderline High", range: "101 – 120 bpm", min: 101, max: 121, severity: "BORDERLINE" },
-  { label: "Critically High", range: "> 120 bpm", min: 121, max: Number.POSITIVE_INFINITY, severity: "CRITICAL" },
+  { label: "Borderline High", range: "101 – 120 bpm", min: 101, max: 121, level: "URGENT" },
+  { label: "Critically High", range: "> 120 bpm", min: 121, max: Number.POSITIVE_INFINITY, level: "EMERGENCY" },
 ];
-
-const SEVERITY_RANK: Record<Severity, number> = { NORMAL: 0, BORDERLINE: 1, CRITICAL: 2 };
 
 export interface OximeterResult {
   spo2: string;
@@ -40,19 +35,13 @@ export interface OximeterResult {
   spo2Category: string;
   hrCategory: string;
   /** Worst of the two readings. */
-  queue: VitalQueue;
-  /** red = critical, orange = borderline, green = normal, yellow = normal but priority patient. */
-  color: QueueColor;
-  /** True when a Normal result was upgraded because of patient status. */
-  priorityOverride: boolean;
+  level: VitalLevel;
 }
 
 type FieldName = "spo2" | "heartRate";
 
 interface VsOximeterProps {
   language: KioskLanguage;
-  /** True for PWD, senior, pregnant, or any other priority status. */
-  isPriorityPatient?: boolean;
   /** Previously entered values (from the parent) so they reappear when the patient comes back. */
   initialSpo2?: string;
   initialHeartRate?: string;
@@ -64,7 +53,6 @@ interface VsOximeterProps {
 
 export default function VsOximeter({
   language,
-  isPriorityPatient = false,
   initialSpo2 = "",
   initialHeartRate = "",
   onLogout,
@@ -87,7 +75,7 @@ export default function VsOximeter({
   const isValidSpo2 = !Number.isNaN(spo2Value) && spo2Value >= 0 && spo2Value <= 100;
   const isValidHeartRate = !Number.isNaN(heartRateValue) && heartRateValue >= 30 && heartRateValue <= 250;
 
-  // Clinic-side classification and queue routing (not displayed to the patient)
+  // Clinic-side classification (not displayed to the patient)
   const routing = useMemo<OximeterResult | null>(() => {
     if (!isValidSpo2 || !isValidHeartRate) return null;
 
@@ -95,39 +83,14 @@ export default function VsOximeter({
     const hrCat = HR_CATEGORIES.find((c) => heartRateValue >= c.min && heartRateValue < c.max);
     if (!spo2Cat || !hrCat) return null;
 
-    const worst: Severity =
-      SEVERITY_RANK[spo2Cat.severity] >= SEVERITY_RANK[hrCat.severity] ? spo2Cat.severity : hrCat.severity;
-
-    let queue: VitalQueue;
-    let color: QueueColor;
-    let priorityOverride = false;
-
-    if (worst === "CRITICAL") {
-      queue = "ER";
-      color = "red";
-    } else if (worst === "BORDERLINE") {
-      queue = "URGENT";
-      color = "orange";
-    } else if (isPriorityPatient) {
-      // Normal reading, but PWD / senior / pregnant -> yellow, always urgent
-      queue = "URGENT";
-      color = "yellow";
-      priorityOverride = true;
-    } else {
-      queue = "NORMAL";
-      color = "green";
-    }
-
     return {
       spo2: spo2Value.toFixed(0),
       hr: heartRateValue.toFixed(0),
       spo2Category: spo2Cat.label,
       hrCategory: hrCat.label,
-      queue,
-      color,
-      priorityOverride,
+      level: getHighestQueueLevel([spo2Cat.level, hrCat.level], "REGULAR"),
     };
-  }, [spo2Value, heartRateValue, isValidSpo2, isValidHeartRate, isPriorityPatient]);
+  }, [spo2Value, heartRateValue, isValidSpo2, isValidHeartRate]);
 
   // ── Keypad helpers ──
   const selectField = (field: FieldName) => {
@@ -222,6 +185,7 @@ export default function VsOximeter({
             </div>
 
             <form
+              autoComplete="off"
               onSubmit={(e) => {
                 e.preventDefault();
 
@@ -242,6 +206,7 @@ export default function VsOximeter({
                 </label>
                 <input
                   type="text"
+                  autoComplete="off"
                   inputMode="none"
                   readOnly
                   placeholder={isCebuano ? "Pislita aron mosulod sa SpO₂" : "Tap to enter SpO₂"}
@@ -263,6 +228,7 @@ export default function VsOximeter({
                 </label>
                 <input
                   type="text"
+                  autoComplete="off"
                   inputMode="none"
                   readOnly
                   placeholder={isCebuano ? "Pislita aron mosulod sa Heart Rate" : "Tap to enter Heart Rate"}

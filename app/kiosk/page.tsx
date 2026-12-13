@@ -1,5 +1,5 @@
 'use client'
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import CcRedflag, { type EmergencyAlert } from "@/Component/ccRedflag";
 import PatientInformation from "@/Component/patientInformation";
 import PrimaryClinics, { type ClinicOption, type PrimaryClinicsPayload } from "@/Component/primaryClinics";
@@ -11,6 +11,7 @@ import type { TicketMetadata } from "@/lib/summaryTypes";
 import { createQueuePatient } from "@/lib/patientRecords";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
 import type { PatientAgeGroup, PatientDemographics } from "@/lib/patientDemographics";
+import { getQueueClassification, type QueueLevel, type VitalLevel } from "@/lib/triage/queueLevels";
 
 // Flow: early patient details → safety → vitals → registration → complaints → ticket
 type AppStep = "safety" | "patientForm" | "vitals" | "primaryClinics" | "summary";
@@ -54,15 +55,10 @@ type TriageSelection = {
 };
 
 type VitalPayload = Partial<VitalData> & {
-  queue: "ER" | "URGENT" | "NORMAL";
-  color: "red" | "orange" | "green" | "yellow";
-  priorityOverride: boolean;
+  level: VitalLevel;
 };
 
-type VitalAssessment = Pick<VitalPayload, "queue" | "color" | "priorityOverride">;
-type VitalAssessmentMap = Partial<Record<VitalStage, VitalAssessment>>;
-type QueueCategory = "EMERGENCY" | "URGENT" | "PRIORITY" | "REGULAR";
-const CATEGORY_RANK: Record<QueueCategory, number> = { REGULAR: 0, PRIORITY: 1, URGENT: 2, EMERGENCY: 3 };
+type VitalAssessmentMap = Partial<Record<VitalStage, VitalLevel>>;
 
 const EMPTY_PATIENT: PatientInfo = {
   lastName: "", firstName: "", middleName: "", pwdStatus: "", pregnant: false, birthdate: "", age: "",
@@ -138,12 +134,17 @@ export default function Home() {
   const [isCritical, setIsCritical] = useState(false);
   const [triageSelection, setTriageSelection] = useState<TriageSelection>(EMPTY_TRIAGE);
   const [queueCode, setQueueCode] = useState("");
+  const [queueCategory, setQueueCategory] = useState<QueueLevel>("REGULAR");
   const [destination, setDestination] = useState("");
   const [date, setDate] = useState(getCurrentDate());
   const [time, setTime] = useState(getCurrentTime());
   const [queueError, setQueueError] = useState("");
   const emergencyQueueCreation = useRef(false);
   const criticalTicketCounter = useRef(0);
+
+  useEffect(() => {
+    sessionStorage.removeItem("bica_emergency");
+  }, []);
 
   const resetFormState = () => {
     setLanguage("en");
@@ -155,6 +156,7 @@ export default function Home() {
     setIsCritical(false);
     setTriageSelection(EMPTY_TRIAGE);
     setQueueCode("");
+    setQueueCategory("REGULAR");
     setDestination("");
     setDate(getCurrentDate());
     setTime(getCurrentTime());
@@ -198,6 +200,7 @@ export default function Home() {
       sex: patient.gender === "MALE" ? "M" : "F",
       contactNumber: patient.contactNumber,
       category: "EMERGENCY",
+      triageReason: "red_flag",
       emergencySource: "RED_FLAG",
       complaint: {
         complaint: alert.symptom,
@@ -221,20 +224,11 @@ export default function Home() {
     if (values) {
       setPatientInfo(previous => ({
         ...values,
-        age: previous.age || values.age,
-        ageDisplay: previous.ageDisplay || values.age,
-        ageGroup: previous.ageGroup,
-        contactNumber: previous.contactNumber,
+        contactNumber: values.contactNumber || previous.contactNumber,
       }));
     }
     setStep("primaryClinics");
   };
-
-  const isPriorityPatient = () =>
-    patientInfo.pwdStatus === "Yes, PWD" ||
-    patientInfo.ageGroup === "SENIOR" ||
-    patientInfo.pregnant;
-
 
   // Automatically route patients with critical vital signs to the Emergency Department
   // and create their patient record with a Firestore-generated emergency queue ticket.   
@@ -243,33 +237,20 @@ export default function Home() {
     payload?: PrimaryClinicsPayload,
     criticalOverride = false
   ) => {
-    const assessments = Object.values(vitalAssessments);
-
-    const critical =
-      criticalOverride ||
-      isCritical ||
-      assessments.some(item => item?.queue === "ER");
-
-    const hasBorderline = assessments.some(item => item?.color === "orange");
-    const hasPriorityOverride =
-      isPriorityPatient() ||
-      assessments.some(item => item?.priorityOverride);
-
-    const vitalCategory: QueueCategory = critical
-      ? "EMERGENCY"
-      : hasBorderline
-        ? "URGENT"
-        : hasPriorityOverride
-          ? "PRIORITY"
-          : "REGULAR";
-
-    const complaintCategory: QueueCategory = payload?.triage_level ?? "REGULAR";
-
-    const category: QueueCategory = critical
-      ? "EMERGENCY"
-      : CATEGORY_RANK[complaintCategory] > CATEGORY_RANK[vitalCategory]
-        ? complaintCategory
-        : vitalCategory;
+    const assessments = Object.values(vitalAssessments).filter(
+      (level): level is VitalLevel => level !== undefined,
+    );
+    const classification = criticalOverride || isCritical
+      ? { level: "EMERGENCY" as const, reason: "vital" as const }
+      : getQueueClassification({
+        complaintLevel: payload?.triage_level,
+        vitalLevels: assessments,
+        age: Number(patientInfo.age),
+        isPWD: patientInfo.pwdStatus === "Yes, PWD",
+        isPregnant: patientInfo.pregnant,
+      });
+    const category: QueueLevel = classification.level;
+    const critical = category === "EMERGENCY";
 
     // Critical patients are automatically routed to the Emergency Department.
     const clinic = critical ? "Emergency Dept." : payload?.clinic;
@@ -309,15 +290,13 @@ export default function Home() {
       sex: patientInfo.gender === "MALE" ? "M" : "F",
       contactNumber: patientInfo.contactNumber,
       category,
+      triageReason: classification.reason,
       complaint: critical
         ? {
           complaint: "Automatic escalation from a critical vital sign",
           duration: "At assessment",
           severity: "Emergency",
-          location: assessments
-            .map(item => item?.color)
-            .filter(Boolean)
-            .join(", "),
+          location: "Critical vital sign",
         }
         : payload
           ? {
@@ -351,10 +330,7 @@ export default function Home() {
             complaint: "Automatic escalation from a critical vital sign",
             duration: "At assessment",
             severity: "Emergency",
-            location: assessments
-              .map(item => item?.color)
-              .filter(Boolean)
-              .join(", "),
+            location: "Critical vital sign",
           },
 
       vitals: {
@@ -372,6 +348,7 @@ export default function Home() {
 
     setIsCritical(critical);
     setSelectedClinic(clinic);
+    setQueueCategory(category);
     setDestination(critical ? "" : clinicDestinations[clinic]);
 
     // Use the actual ticket code returned by Firestore.
@@ -422,16 +399,11 @@ export default function Home() {
   // ── Vitals ──────────────────────────────────────────────────────────────────
   const handleVitalProceed = (values: VitalPayload) => {
     const updatedVitals = { ...vitals, ...values };
-    const assessment: VitalAssessment = {
-      queue: values.queue,
-      color: values.color,
-      priorityOverride: values.priorityOverride,
-    };
-    const updatedAssessments = { ...vitalAssessments, [vitalStage]: assessment };
+    const updatedAssessments = { ...vitalAssessments, [vitalStage]: values.level };
     setVitals(updatedVitals);
     setVitalAssessments(updatedAssessments);
 
-    if (values.queue === "ER") {
+    if (values.level === "EMERGENCY") {
       setIsCritical(true);
       if (!emergencyQueueCreation.current) {
         emergencyQueueCreation.current = true;
@@ -458,6 +430,10 @@ export default function Home() {
   // ── Header navigation ───────────────────────────────────────────────────────
   const handleNavigateStep = (targetStep: number) => {
     if (targetStep <= 1) {
+      const currentLanguage = language;
+      if (typeof window !== "undefined") sessionStorage.removeItem("bica_emergency");
+      resetFormState();
+      setLanguage(currentLanguage);
       setStep("safety");
     } else if (targetStep <= 3) {
       setStep("patientForm");
@@ -512,6 +488,12 @@ export default function Home() {
             onPatientDemographics={handlePatientDemographics}
             onNavigateStep={handleNavigateStep}
             onEmergencyAlert={handleEmergencyAlert}
+            onEmergencyDone={() => {
+              const currentLanguage = language;
+              resetFormState();
+              setLanguage(currentLanguage);
+              setStep("safety");
+            }}
           />
         )}
 
@@ -528,7 +510,6 @@ export default function Home() {
         {step === "vitals" && vitalStage === "bp" && (
           <VsBloodpressure
             language={language}
-            isPriorityPatient={isPriorityPatient()}
             initialSystolic={vitals.bpSys}
             initialDiastolic={vitals.bpDia}
             part={2}
@@ -541,7 +522,6 @@ export default function Home() {
         {step === "vitals" && vitalStage === "oximetry" && (
           <VsOximeter
             language={language}
-            isPriorityPatient={isPriorityPatient()}
             initialSpo2={vitals.spo2}
             initialHeartRate={vitals.hr}
             onLogout={handleKioskLogout}
@@ -553,7 +533,6 @@ export default function Home() {
         {step === "vitals" && vitalStage === "temperature" && (
           <VsTemperature
             language={language}
-            isPriorityPatient={isPriorityPatient()}
             initialTemperature={vitals.temperature}
             onLogout={handleKioskLogout}
             onProceed={handleVitalProceed}
@@ -564,7 +543,13 @@ export default function Home() {
 
         {step === "primaryClinics" && (
           <PrimaryClinics
+            key={`${patientInfo.age}:${patientInfo.gender}:${patientInfo.birthdate}`}
             language={language}
+            vitals={toTriageVitals(vitals)}
+            patientAge={Number(patientInfo.age)}
+            patientAgeIsKnown={patientInfo.age !== ""}
+            patientSex={patientInfo.gender}
+            patientBirthdate={patientInfo.birthdate}
             onLogout={handleKioskLogout}
             onProceed={handlePrimaryClinicsProceed}
             onNavigateStep={handleNavigateStep}
@@ -591,6 +576,7 @@ export default function Home() {
             clinic={clinic}
             destination={destination}
             queueCode={queueCode}
+            category={queueCategory}
             isCritical={isCritical}
             date={date}
             time={time}

@@ -4,6 +4,7 @@ import VsBloodpressure from "@/Component/vsBloodpressure"; // adjust paths to yo
 import VsOximeter from "@/Component/vsOximeter";
 import VsTemperature from "@/Component/vsTemperature";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
+import { getHighestQueueLevel, type VitalLevel } from "@/lib/triage/queueLevels";
 
 export interface VitalsData {
   systolicBloodPressure: number | null;
@@ -14,9 +15,7 @@ export interface VitalsData {
 }
 
 export interface VitalTriageResult {
-  queue: "ER" | "URGENT" | "NORMAL";
-  color: "red" | "orange" | "yellow" | "green";
-  priorityOverride: boolean;
+  level: VitalLevel;
 }
 
 export interface VitalsFlowResult {
@@ -28,8 +27,6 @@ export interface VitalsFlowResult {
 
 interface VitalsFlowProps {
   language: KioskLanguage;
-  /** senior, PWD, pregnant, etc. */
-  priorityPatient: boolean;
   onComplete: (result: VitalsFlowResult) => void;
   onLogout?: () => void;
   onNavigateStep?: (step: number) => void;
@@ -45,21 +42,19 @@ const EMPTY_VITALS: VitalsData = {
 
 export default function VitalsFlow({
   language,
-  priorityPatient,
   onComplete,
   onLogout,
   onNavigateStep,
 }: VitalsFlowProps) {
   const [part, setPart] = useState<1 | 2 | 3>(1);
   const [vitals, setVitals] = useState<VitalsData>(EMPTY_VITALS);
-  const [triage, setTriage] = useState<VitalTriageResult>({ queue: "NORMAL", color: "green", priorityOverride: false });
+  const [triage, setTriage] = useState<VitalTriageResult>({ level: "REGULAR" });
   const doneRef = useRef(false); // prevents duplicate completion
 
   const combineTriage = (current: VitalTriageResult, next: VitalTriageResult): VitalTriageResult => {
-    if (current.queue === "ER" || next.queue === "ER") return { queue: "ER", color: "red", priorityOverride: false };
-    if (current.color === "orange" || next.color === "orange") return { queue: "URGENT", color: "orange", priorityOverride: false };
-    if (priorityPatient || current.priorityOverride || next.priorityOverride) return { queue: "URGENT", color: "yellow", priorityOverride: true };
-    return { queue: "NORMAL", color: "green", priorityOverride: false };
+    return {
+      level: getHighestQueueLevel([current.level, next.level], "REGULAR"),
+    };
   };
 
   const finish = (finalVitals: VitalsData, finalTriage: VitalTriageResult, endedEarly: boolean) => {
@@ -72,7 +67,7 @@ export default function VitalsFlow({
 
   const acceptReading = (nextVitals: VitalsData, result: VitalTriageResult, nextPart?: 2 | 3) => {
     const combined = combineTriage(triage, result);
-    if (combined.queue === "ER") {
+    if (combined.level === "EMERGENCY") {
       finish(nextVitals, combined, true);
       return;
     }
@@ -99,7 +94,6 @@ export default function VitalsFlow({
     return (
       <VsOximeter
         {...common}
-        isPriorityPatient={priorityPatient}
         onProceed={(v) => {
           acceptReading({
             ...vitals,
@@ -117,7 +111,6 @@ export default function VitalsFlow({
       <VsBloodpressure
         {...common}
         part={2}
-        isPriorityPatient={priorityPatient}
         onProceed={(v) => {
           acceptReading({
             ...vitals,
@@ -133,7 +126,6 @@ export default function VitalsFlow({
   return (
     <VsTemperature
       {...common}
-      isPriorityPatient={priorityPatient}
       onProceed={(v) => acceptReading({ ...vitals, temperature: Number(v.temperature) }, v)}
     />
   );

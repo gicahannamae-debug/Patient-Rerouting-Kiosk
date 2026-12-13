@@ -135,6 +135,9 @@ try {
     }
   }
 
+  [Console]::Out.WriteLine("RAW_PRINT_DATA_ACCEPTED")
+  [Console]::Out.Flush()
+
   if (-not [RawEscPosSpooler]::EndPagePrinter($printer)) {
     Throw-LastWin32Error "EndPagePrinter"
   }

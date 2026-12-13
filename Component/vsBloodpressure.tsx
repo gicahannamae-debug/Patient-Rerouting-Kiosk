@@ -2,48 +2,38 @@
 import React, { useMemo, useState } from "react";
 import KioskHeader from "@/Component/kioskHeader";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
-
-export type BpQueue = "ER" | "URGENT" | "NORMAL";
-export type BpQueueColor = "red" | "orange" | "green" | "yellow";
-type Severity = "CRITICAL" | "BORDERLINE" | "NORMAL";
+import type { VitalLevel } from "@/lib/triage/queueLevels";
 
 type BPCategory = {
   label: string;
   range: string;
-  severity: Severity;
+  level: VitalLevel;
   predicate: (s: number, d: number) => boolean;
 };
 
 // Clinic-side only. These labels are never shown to the patient.
 // Ordered by priority: the first matching category wins.
 const BP_CATEGORIES: BPCategory[] = [
-  { label: "Critically High", range: "SBP > 180 or DBP > 120", severity: "CRITICAL", predicate: (s, d) => s > 180 || d > 120 },
-  { label: "Critically Low", range: "SBP < 90 or DBP < 60", severity: "CRITICAL", predicate: (s, d) => s < 90 || d < 60 },
-  { label: "Normal", range: "SBP 100–120 and DBP 65–80", severity: "NORMAL", predicate: (s, d) => s >= 100 && s <= 120 && d >= 65 && d <= 80 },
-  { label: "Borderline Low", range: "SBP 90–99 or DBP 60–64", severity: "BORDERLINE", predicate: (s, d) => (s >= 90 && s <= 99) || (d >= 60 && d <= 64) },
-  { label: "Borderline High", range: "SBP 121–139 or DBP 81–89", severity: "BORDERLINE", predicate: (s, d) => (s >= 121 && s <= 139) || (d >= 81 && d <= 89) },
+  { label: "Critically High", range: "SBP > 180 or DBP > 120", level: "EMERGENCY", predicate: (s, d) => s > 180 || d > 120 },
+  { label: "Critically Low", range: "SBP < 90 or DBP < 60", level: "EMERGENCY", predicate: (s, d) => s < 90 || d < 60 },
+  { label: "Normal", range: "SBP 100–120 and DBP 65–80", level: "REGULAR", predicate: (s, d) => s >= 100 && s <= 120 && d >= 65 && d <= 80 },
+  { label: "Borderline Low", range: "SBP 90–99 or DBP 60–64", level: "URGENT", predicate: (s, d) => (s >= 90 && s <= 99) || (d >= 60 && d <= 64) },
+  { label: "Borderline High", range: "SBP 121–139 or DBP 81–89", level: "URGENT", predicate: (s, d) => (s >= 121 && s <= 139) || (d >= 81 && d <= 89) },
   // Fallback: the table has no row for SBP 140–180 / DBP 90–120.
-  { label: "High", range: "SBP 140–180 or DBP 90–120", severity: "BORDERLINE", predicate: () => true },
+  { label: "High", range: "SBP 140–180 or DBP 90–120", level: "URGENT", predicate: () => true },
 ];
 
 export interface BloodPressureResult {
   bpSys: string;
   bpDia: string;
   bpCategory: string;
-  /** ER = critical, URGENT = borderline (or priority patient), NORMAL = normal. */
-  queue: BpQueue;
-  /** red = critical, orange = borderline, green = normal, yellow = normal but priority patient. */
-  color: BpQueueColor;
-  /** True when a Normal result was upgraded because of patient status. */
-  priorityOverride: boolean;
+  level: VitalLevel;
 }
 
 type BpField = "systolic" | "diastolic";
 
 interface VsBloodpressureProps {
   language: KioskLanguage;
-  /** True for PWD, senior, pregnant, or any other priority status. */
-  isPriorityPatient?: boolean;
   /** Previously entered values (from the parent) so they reappear when the patient comes back. */
   initialSystolic?: string;
   initialDiastolic?: string;
@@ -57,7 +47,6 @@ interface VsBloodpressureProps {
 
 export default function VsBloodpressure({
   language,
-  isPriorityPatient = false,
   initialSystolic = "",
   initialDiastolic = "",
   onLogout,
@@ -81,42 +70,20 @@ export default function VsBloodpressure({
   const isValidSystolic = !Number.isNaN(systolicValue) && systolicValue >= 60 && systolicValue <= 300;
   const isValidDiastolic = !Number.isNaN(diastolicValue) && diastolicValue >= 40 && diastolicValue <= 200;
 
-  // Clinic-side classification and queue routing (not displayed to the patient)
+  // Clinic-side classification (not displayed to the patient)
   const routing = useMemo<BloodPressureResult | null>(() => {
     if (!isValidSystolic || !isValidDiastolic) return null;
 
     const cat = BP_CATEGORIES.find((c) => c.predicate(systolicValue, diastolicValue));
     if (!cat) return null;
 
-    let queue: BpQueue;
-    let color: BpQueueColor;
-    let priorityOverride = false;
-
-    if (cat.severity === "CRITICAL") {
-      queue = "ER";
-      color = "red";
-    } else if (cat.severity === "BORDERLINE") {
-      queue = "URGENT";
-      color = "orange";
-    } else if (isPriorityPatient) {
-      // Normal reading, but PWD / senior / pregnant -> yellow, always urgent
-      queue = "URGENT";
-      color = "yellow";
-      priorityOverride = true;
-    } else {
-      queue = "NORMAL";
-      color = "green";
-    }
-
     return {
       bpSys: systolicValue.toFixed(0),
       bpDia: diastolicValue.toFixed(0),
       bpCategory: cat.label,
-      queue,
-      color,
-      priorityOverride,
+      level: cat.level,
     };
-  }, [systolicValue, diastolicValue, isValidSystolic, isValidDiastolic, isPriorityPatient]);
+  }, [systolicValue, diastolicValue, isValidSystolic, isValidDiastolic]);
 
   // ── Keypad helpers ──
   const selectField = (field: BpField) => {
@@ -207,6 +174,7 @@ export default function VsBloodpressure({
             </div>
 
             <form
+              autoComplete="off"
               onSubmit={(e) => {
                 e.preventDefault();
 
@@ -227,6 +195,7 @@ export default function VsBloodpressure({
                 </label>
                 <input
                   type="text"
+                  autoComplete="off"
                   inputMode="none"
                   readOnly
                   placeholder={isCebuano ? "Pislita aron mosulod" : "Tap to enter"}
@@ -248,6 +217,7 @@ export default function VsBloodpressure({
                 </label>
                 <input
                   type="text"
+                  autoComplete="off"
                   inputMode="none"
                   readOnly
                   placeholder={isCebuano ? "Pislita aron mosulod" : "Tap to enter"}

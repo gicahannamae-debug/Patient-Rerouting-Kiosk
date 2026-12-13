@@ -75,6 +75,7 @@ export default function PatientDemographicsForm({
     <main className="flex flex-1 items-center justify-center bg-gradient-to-br from-cyan-950 via-slate-900 to-blue-950 px-4 py-8 sm:px-8">
       <form
         onSubmit={handleSubmit}
+        autoComplete="off"
         className="w-full max-w-3xl space-y-6 rounded-3xl border border-cyan-400/30 bg-slate-900/90 p-6 text-white shadow-2xl sm:p-10"
       >
         <header>
@@ -89,13 +90,17 @@ export default function PatientDemographicsForm({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className={labelClass} htmlFor="basic-first-name">
+            <label className={labelClass} htmlFor="bica-kiosk-patient-72b1-first">
               {isEnglish ? "First name" : "Ngalan"}
             </label>
             <input
-              id="basic-first-name"
+              id="bica-kiosk-patient-72b1-first"
+              name="bicaKioskPatient72b1First"
               required
-              autoComplete="given-name"
+              autoComplete="new-password"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
               maxLength={100}
               value={firstName}
               onChange={event => setFirstName(event.target.value.replace(/[^a-zA-ZÀ-ÿ\s'-]/g, ""))}
@@ -103,13 +108,17 @@ export default function PatientDemographicsForm({
             />
           </div>
           <div>
-            <label className={labelClass} htmlFor="basic-last-name">
+            <label className={labelClass} htmlFor="bica-kiosk-patient-72b1-last">
               {isEnglish ? "Last name" : "Apelyido"}
             </label>
             <input
-              id="basic-last-name"
+              id="bica-kiosk-patient-72b1-last"
+              name="bicaKioskPatient72b1Last"
               required
-              autoComplete="family-name"
+              autoComplete="new-password"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
               maxLength={100}
               value={lastName}
               onChange={event => setLastName(event.target.value.replace(/[^a-zA-ZÀ-ÿ\s'-]/g, ""))}
@@ -117,14 +126,16 @@ export default function PatientDemographicsForm({
             />
           </div>
           <div>
-            <label className={labelClass} htmlFor="basic-age">
+            <label className={labelClass} htmlFor="bica-kiosk-patient-72b1-age">
               {isEnglish ? "Age" : "Edad"}
             </label>
             <div className="flex gap-2">
               <input
-                id="basic-age"
+                id="bica-kiosk-patient-72b1-age"
+                name="bicaKioskPatient72b1Age"
                 required
                 type="number"
+                autoComplete="off"
                 min={ageUnit === "months" ? 0 : 1}
                 max={ageUnit === "months" ? 11 : 150}
                 step="1"
@@ -156,14 +167,15 @@ export default function PatientDemographicsForm({
             )}
           </div>
           <div>
-            <label className={labelClass} htmlFor="basic-contact">
+            <label className={labelClass} htmlFor="bica-kiosk-patient-72b1-contact">
               {isEnglish ? "Contact number" : "Numero sa kontak"}
             </label>
             <input
-              id="basic-contact"
+              id="bica-kiosk-patient-72b1-contact"
+              name="bicaKioskPatient72b1Contact"
               required
               type="tel"
-              autoComplete="tel"
+              autoComplete="new-password"
               maxLength={20}
               value={contactNumber}
               onChange={event => setContactNumber(event.target.value.replace(/[^+()\d\s.-]/g, ""))}

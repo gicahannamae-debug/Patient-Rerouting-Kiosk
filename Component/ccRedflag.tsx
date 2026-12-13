@@ -1,11 +1,12 @@
 'use client';
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import KioskHeader from "@/Component/kioskHeader";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
 import PatientDemographicsForm from "@/Component/patientDemographics";
 import type { PatientDemographics } from "@/lib/patientDemographics";
-import { sendTicketToPrinter } from "@/lib/printTicket";
+import { getAllowedPatientCareAreas, type PatientCareArea } from "@/lib/patientCareEligibility";
+import { sendTicketToPrinter, type PrintResult } from "@/lib/printTicket";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -68,8 +69,12 @@ const IM: ClinicName = "Internal Medicine";
 const SUR: ClinicName = "Surgery";
 const PED: ClinicName = "Pediatrics";
 
-const EMERGENCY_TITLE = "Life-Threatening Emergencies (The ABCs)";
-
+const CARE_AREA_BY_CLINIC: Record<ClinicName, PatientCareArea> = {
+  [OBG]: "women",
+  [IM]: "adult",
+  [SUR]: "surgery",
+  [PED]: "pediatrics",
+};
 
 const CATEGORIES: RedFlagCategory[] = [
   {
@@ -190,44 +195,8 @@ const TICKET_STEP_INDEX = 7;
 /** Seconds on the ticket screen before returning to Welcome */
 const WELCOME_BACKGROUND = "/bg3.jpg";
 
-const CLINIC_CODE: Record<ClinicName, string> = {
-  "OB-GYN": "OB",
-  "Internal Medicine": "IM",
-  "Surgery": "SUR",
-  "Pediatrics": "PED",
-};
-
-// Order of the context sections on the symptom list
-const CLINIC_ORDER: ClinicName[] = [PED, OBG, IM, SUR];
-
-// Secondary context labels for symptoms (NOT clinic destinations)
-const CLINIC_CONTEXT: Record<ClinicName, { en: string; ceb: string }> = {
-  "Pediatrics": {
-    en: "For children",
-    ceb: "Para sa mga bata",
-  },
-  "OB-GYN": {
-    en: "Pregnancy and women’s health",
-    ceb: "Pagmabdos ug panglawas sa kababayen-an",
-  },
-  "Internal Medicine": {
-    en: "Adult medical conditions",
-    ceb: "Mga medikal nga kondisyon sa hamtong",
-  },
-  "Surgery": {
-    en: "Injury, bleeding, and acute surgical conditions",
-    ceb: "Kadaot, pagdugo, ug dinaliang kondisyon nga pang-surgery",
-  },
-};
-
-// Used when one symptom applies to several sections (e.g. OB-GYN • IM • Surgery)
-const SHARED_CONTEXT = {
-  en: "For adults and pregnant patients",
-  ceb: "Para sa mga hamtong ug mga nagmabdos",
-};
-
 type ScreenStep = "welcome" | "demographics" | "safetyIntro" | "screening" | "erTicket";
-type PrintStatus = "idle" | "generating" | "printing" | "printed" | "error";
+type PrintStatus = "idle" | "printing" | "sent" | "error";
 
 // ─── Thermal receipt image ────────────────────────────────────────────────────
 // A 58mm roll has about 48mm of printable width at 203dpi.
@@ -397,28 +366,20 @@ export default function CcRedflag({
 
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const [printStatus, setPrintStatus] = useState<PrintStatus>("idle");
+  const [printResult, setPrintResult] = useState<PrintResult | null>(null);
+  const [printError, setPrintError] = useState("");
   const [alertStatus, setAlertStatus] = useState<"pending" | "sent" | "failed">("sent");
   const [secondsUntilRestart, setSecondsUntilRestart] = useState(30);
-  const printedFor = useRef<string | null>(null);
 
   const selectedCategory = CATEGORIES.find(c => c.id === categoryId) ?? null;
 
-  // Group symptoms by their context (Pediatrics → OB-GYN → Internal Medicine → Surgery)
-  const experienceGroups = selectedCategory
-    ? Object.values(
-      selectedCategory.experiences.reduce<
-        Record<string, { clinics: ClinicName[]; experiences: Experience[] }>
-      >((groups, exp) => {
-        const key = exp.clinics.join("|");
-        if (!groups[key]) groups[key] = { clinics: exp.clinics, experiences: [] };
-        groups[key].experiences.push(exp);
-        return groups;
-      }, {})
-    ).sort((a, b) => {
-      const rank = (g: { clinics: ClinicName[] }) =>
-        Math.min(...g.clinics.map(c => CLINIC_ORDER.indexOf(c)));
-      return rank(a) - rank(b) || a.clinics.length - b.clinics.length;
-    })
+  const allowedCareAreas = getAllowedPatientCareAreas(patientDetails?.age, patientDetails?.gender);
+  const visibleExperiences = selectedCategory
+    ? selectedCategory.experiences.filter(
+      experience =>
+        !allowedCareAreas ||
+        experience.clinics.some(clinic => allowedCareAreas.has(CARE_AREA_BY_CLINIC[clinic])),
+    )
     : [];
 
   // ── Printing ────────────────────────────────────────────────────────────────
@@ -426,36 +387,29 @@ export default function CcRedflag({
   const doPrint = async (url: string, data: { symptom: string; ticketNumber: string; patient: PatientDemographics }) => {
     try {
       setPrintStatus("printing");
+      setPrintError("");
+      let result: PrintResult;
       if (onPrintEmergencyTicket) {
         await onPrintEmergencyTicket({ ...data, imageDataUrl: url });
+        result = {
+          message: "Ticket handoff requested. Paper output is not confirmed.",
+          messageCeb: "Gipadala ang hangyo sa tiket. Wala makumpirma kung nigawas ang papel.",
+        };
       } else {
-        await sendTicketToPrinter(url);
+        result = await sendTicketToPrinter(url);
       }
-      setPrintStatus("printed");
+      setPrintResult(result);
+      setSecondsUntilRestart(30);
+      setPrintStatus("sent");
+      setPatientDetails(null);
+      setAlertData({ symptom: "", ticketNumber: "", patient: null });
+      setReceiptUrl(null);
     } catch (error) {
       console.error("Could not send the emergency ticket to the thermal printer.", error);
+      setPrintError(error instanceof Error ? error.message : "Could not send ticket data to the printer.");
       setPrintStatus("error");
     }
   };
-
-  // Prepare the receipt preview; printing starts only when the patient taps Print.
-  useEffect(() => {
-    if (screenStep !== "erTicket") return;
-    if (!alertData.ticketNumber || !alertData.patient) return;
-    if (printedFor.current === alertData.ticketNumber) return;
-    printedFor.current = alertData.ticketNumber;
-    const ticketData = { ...alertData, patient: alertData.patient };
-    setPrintStatus("generating");
-    const timer = window.setTimeout(() => {
-      try {
-        setReceiptUrl(buildReceiptImage(ticketData, language));
-        setPrintStatus("idle");
-      } catch {
-        setPrintStatus("error");
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [screenStep, alertData, language]);
 
   // ── Handlers ────────────────────────────────────────────────────────────────
 
@@ -470,7 +424,7 @@ export default function CcRedflag({
   };
 
   const handleSelectExperience = async (exp: Experience) => {
-    if (!selectedCategory || !patientDetails) return;
+    if (!selectedCategory || !patientDetails || alertStatus === "pending") return;
 
     const alert: EmergencyAlert = {
       ticketNumber: "",
@@ -484,26 +438,35 @@ export default function CcRedflag({
 
     setReceiptUrl(null);
     setPrintStatus("idle");
+    setPrintResult(null);
+    setPrintError("");
     setAlertData({ symptom: exp.text, ticketNumber: "", patient: patientDetails });
     setAlertStatus(onEmergencyAlert ? "pending" : "failed");
-    setScreenStep("erTicket");
 
-    if (!onEmergencyAlert) return;
+    if (!onEmergencyAlert) {
+      setScreenStep("erTicket");
+      return;
+    }
     try {
       const queuedTicketCode = await onEmergencyAlert(alert);
-      setAlertData(previous => ({ ...previous, ticketNumber: queuedTicketCode }));
+      const ticketData = {
+        symptom: exp.text,
+        ticketNumber: queuedTicketCode,
+        patient: patientDetails,
+      };
+      setAlertData(ticketData);
+      setReceiptUrl(buildReceiptImage(ticketData, language));
       setAlertStatus("sent");
-      if (typeof window !== "undefined") {
-        sessionStorage.setItem("bica_emergency", JSON.stringify({ symptom: exp.text, ticketNumber: queuedTicketCode }));
-      }
+      setScreenStep("erTicket");
     } catch (error) {
-      console.error("Red-flag staff alert failed:", {
+      console.error("Emergency ticket preparation failed:", {
         error,
         code: (error as { code?: string })?.code,
         message: (error as { message?: string })?.message,
       });
 
       setAlertStatus("failed");
+      setScreenStep("erTicket");
     }
   };
 
@@ -520,11 +483,13 @@ export default function CcRedflag({
     if (typeof window !== "undefined") {
       sessionStorage.removeItem("bica_emergency");
     }
-    printedFor.current = null;
     setReceiptUrl(null);
     setPrintStatus("idle");
+    setPrintResult(null);
+    setPrintError("");
     setAlertStatus("sent");
     setAlertData({ symptom: "", ticketNumber: "", patient: null });
+    setPatientDetails(null);
     resetScreening();
     setScreenStep("welcome");
     onEmergencyDone?.();
@@ -532,9 +497,18 @@ export default function CcRedflag({
 
   const handleNavigateStep = (step: number) => {
     if (step === 0) {
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("bica_emergency");
+      }
       resetScreening();
       setAlertData({ symptom: "", ticketNumber: "", patient: null });
+      setPatientDetails(null);
+      setReceiptUrl(null);
+      setPrintStatus("idle");
+      setPrintResult(null);
+      setPrintError("");
       setScreenStep("welcome");
+      onEmergencyDone?.();
       return;
     }
     onNavigateStep?.(step);
@@ -542,8 +516,7 @@ export default function CcRedflag({
 
   // Offer the same 30-second restart countdown as the critical-vital summary.
   useEffect(() => {
-    if (screenStep !== "erTicket" || printStatus !== "printed") return;
-    setSecondsUntilRestart(30);
+    if (screenStep !== "erTicket" || printStatus !== "sent") return;
     const timer = window.setInterval(() => {
       setSecondsUntilRestart(seconds => Math.max(0, seconds - 1));
     }, 1000);
@@ -563,10 +536,9 @@ export default function CcRedflag({
 
   const statusText: Record<PrintStatus, string> = {
     idle: "",
-    generating: language === "en" ? "Preparing your ticket…" : "Giandam ang imong tiket…",
-    printing: language === "en" ? "Printing your ticket…" : "Gi-imprinta ang imong tiket…",
-    printed: language === "en" ? "Ticket sent to printer ✓ Please take it when printed." : "Gipadala na ang tiket sa printer ✓ Palihog kuhaa kini inig-imprinta.",
-    error: language === "en" ? "Could not print. Staff will assist you." : "Dili ma-imprinta. Motabang ang kawani.",
+    printing: language === "en" ? "Sending ticket data…" : "Gipadala ang datos sa tiket…",
+    sent: language === "en" ? "Ticket data sent. Paper output is not confirmed." : "Naipadala ang datos sa tiket. Wala makumpirma ang pagkagawas sa papel.",
+    error: language === "en" ? "Could not send ticket data. Staff will assist you." : "Dili maipadala ang datos sa tiket. Motabang ang kawani.",
   };
 
   return (
@@ -804,40 +776,20 @@ export default function CcRedflag({
 
               {/* SYMPTOM SELECTION */}
               {view === "experiences" && selectedCategory && (
-                <div className="flex flex-col gap-8">
-                  {experienceGroups.map((group, groupIndex) => {
-                    const isShared = group.clinics.length > 1;
-                    const context = isShared ? SHARED_CONTEXT : CLINIC_CONTEXT[group.clinics[0]];
-                    return (
-                      <section key={groupIndex} className="w-full">
-                        {/* CONTEXT LABEL (secondary — not a destination) */}
-                        <div className="mb-4 border-b border-red-500/30 pb-3">
-                          <h3 className="text-lg sm:text-xl font-bold text-red-100">
-                            {group.clinics.join(" • ")}
-                          </h3>
-                          <p className="text-sm sm:text-base text-red-200/80">
-                            {language === "en" ? context.en : context.ceb}
-                          </p>
-                        </div>
-
-                        {/* SYMPTOM CARDS */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 justify-items-center">
-                          {group.experiences.map((exp, i) => (
-                            <button
-                              key={i}
-                              type="button"
-                              onClick={() => handleSelectExperience(exp)}
-                              className="w-full max-w-xl min-h-[140px] flex items-center justify-center rounded-2xl border border-red-500/50 bg-red-900/70 p-6 text-center transition-all hover:bg-red-700 active:scale-[0.98] cursor-pointer group"
-                            >
-                              <p className="text-xl sm:text-2xl font-semibold leading-relaxed text-red-50 group-hover:text-white">
-                                {language === "en" ? exp.text : exp.textCeb}
-                              </p>
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    );
-                  })}
+                <div className="grid grid-cols-1 gap-4 justify-items-center md:grid-cols-2">
+                  {visibleExperiences.map((exp, i) => (
+                    <button
+                      key={`${selectedCategory.id}-${i}`}
+                      type="button"
+                      disabled={alertStatus === "pending"}
+                      onClick={() => handleSelectExperience(exp)}
+                      className="group flex min-h-[140px] w-full max-w-xl cursor-pointer items-center justify-center rounded-2xl border border-red-500/50 bg-red-900/70 p-6 text-center transition-all hover:bg-red-700 active:scale-[0.98]"
+                    >
+                      <p className="text-xl font-semibold leading-relaxed text-red-50 group-hover:text-white sm:text-2xl">
+                        {language === "en" ? exp.text : exp.textCeb}
+                      </p>
+                    </button>
+                  ))}
                 </div>
               )}
 
@@ -878,7 +830,7 @@ export default function CcRedflag({
       {/* Red-flag tickets use the same print-then-notice flow as critical vitals. */}
       {screenStep === "erTicket" && (
         <main className="fixed inset-0 z-50 flex min-h-screen items-center justify-center overflow-y-auto bg-cyan-950 px-4 py-6 text-white sm:px-8">
-          {printStatus === "printed" ? (
+          {printStatus === "sent" ? (
             <section role="status" aria-live="polite" className="w-full max-w-5xl py-10 text-center">
               <h1 className="text-5xl font-extrabold leading-tight sm:text-6xl">
                 {language === "en" ? "Please stay where you are." : "Palihog pagpabilin sa imong nahimutangan."}
@@ -886,6 +838,21 @@ export default function CcRedflag({
               <p className="mx-auto mt-8 max-w-4xl text-2xl leading-relaxed text-cyan-100 sm:text-3xl">
                 {language === "en" ? "Staff has been alerted." : "Gipahibalo na ang mga kawani."}
               </p>
+              {printResult && (
+                <p className="mx-auto mt-4 max-w-3xl text-lg text-cyan-100">
+                  {language === "en" ? printResult.message : printResult.messageCeb}
+                </p>
+              )}
+              {printResult?.handoffUrl && (
+                <a
+                  href={printResult.handoffUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mx-auto mt-4 block w-full max-w-md rounded-lg bg-emerald-700 px-5 py-4 text-xl font-bold text-white hover:bg-emerald-600"
+                >
+                  Open RawBT
+                </a>
+              )}
               {secondsUntilRestart > 0 && (
                 <p className="mt-8 text-xl font-semibold text-cyan-300">
                   {language === "en" ? `New patient can start in ${secondsUntilRestart} seconds.` : `Makapagsugod ang bag-ong pasyente sulod sa ${secondsUntilRestart} segundo.`}
@@ -906,11 +873,7 @@ export default function CcRedflag({
                 {language === "en" ? "Your ticket" : "Imong tiket"}
               </h1>
               <div className="flex w-[48mm] max-w-full items-center justify-center overflow-hidden rounded-lg bg-white shadow-lg">
-                {alertStatus === "pending" ? (
-                  <p className="text-lg font-semibold text-slate-500">
-                    {language === "en" ? "Contacting staff…" : "Gipahibalo ang mga kawani…"}
-                  </p>
-                ) : alertStatus === "failed" ? (
+                {alertStatus === "failed" ? (
                   <p className="px-4 text-center text-lg font-semibold text-slate-500">
                     {language === "en" ? "Please ask a staff member for help." : "Palihog pangayo og tabang sa usa ka kawani."}
                   </p>
@@ -921,11 +884,7 @@ export default function CcRedflag({
                     alt={language === "en" ? `Emergency ticket ${alertData.ticketNumber}` : `Tiket sa emerhensiya ${alertData.ticketNumber}`}
                     className="h-auto max-h-[70vh] w-full object-contain"
                   />
-                ) : (
-                  <p className="text-lg font-semibold text-slate-500">
-                    {language === "en" ? "Preparing ticket…" : "Giandam ang tiket…"}
-                  </p>
-                )}
+                ) : null}
               </div>
 
               {printStatus === "idle" && receiptUrl && alertData.patient && (
@@ -938,9 +897,11 @@ export default function CcRedflag({
                 </button>
               )}
 
-              {(printStatus === "generating" || printStatus === "printing") && (
+              {printStatus === "printing" && (
                 <div role="status" className="w-full max-w-sm text-center">
-                  <p className="text-lg font-semibold text-cyan-100">{statusText[printStatus]}</p>
+                  <p className="text-lg font-semibold text-cyan-100">
+                    {language === "en" ? "Sending ticket data…" : "Gipadala ang datos sa tiket…"}
+                  </p>
                   <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-cyan-900">
                     <div className="bica-print-bar h-full w-1/3 rounded-full bg-emerald-500" />
                   </div>
@@ -949,7 +910,9 @@ export default function CcRedflag({
 
               {printStatus === "error" && receiptUrl && alertData.patient && (
                 <div className="text-center">
-                  <p role="alert" className="text-lg font-semibold text-yellow-300">{statusText.error}</p>
+                  <p role="alert" className="text-lg font-semibold text-yellow-300">
+                    {printError || statusText.error}
+                  </p>
                   <button
                     type="button"
                     onClick={() => void doPrint(receiptUrl, { ...alertData, patient: alertData.patient! })}

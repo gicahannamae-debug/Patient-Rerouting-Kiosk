@@ -4,7 +4,8 @@ import type { TicketMetadata } from "../lib/summaryTypes";
 import KioskHeader from "@/Component/kioskHeader";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
 import type { PatientAgeGroup } from "@/lib/patientDemographics";
-import { sendTicketToPrinter } from "@/lib/printTicket";
+import type { QueueLevel } from "@/lib/triage/queueLevels";
+import { sendTicketToPrinter, type PrintResult } from "@/lib/printTicket";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -26,6 +27,7 @@ interface SummaryScreenProps {
   clinic: string;
   destination: string;
   queueCode: string;
+  category: QueueLevel;
   date: string;
   time: string;
   patientStatus?: "new" | "returning" | "referred";
@@ -54,7 +56,7 @@ type Phase = "preview" | "printing" | "done" | "error";
 
 /** Minimum seconds to show the "printing" state after tapping Print */
 const PRINTING_SECONDS = 6;
-/** Seconds to show "Ticket printed" (advisory stays visible) before returning to the welcome screen */
+/** Seconds to show the ticket handoff status before returning to the welcome screen */
 const DONE_SECONDS = 8;
 
 // ─── Receipt image ────────────────────────────────────────────────────────────
@@ -81,6 +83,7 @@ interface ReceiptData {
   clinic: string;
   destination: string;
   queueCode: string;
+  category: QueueLevel;
   date: string;
   time: string;
 }
@@ -200,6 +203,11 @@ function buildReceiptImage(d: ReceiptData, language: KioskLanguage): string {
   ctx.fillStyle = "#000";
   y += blockH + 16;
 
+  if (d.category === "PRIORITY") {
+    centered("PRIORITY", 24);
+    y += 4;
+  }
+
   if (d.criticalNote) {
     centered(d.criticalNote, 24, "normal");
   } else {
@@ -285,6 +293,7 @@ export default function SummaryScreen({
   clinic,
   destination,
   queueCode,
+  category,
   date,
   time,
   ticketMetadata,
@@ -297,6 +306,8 @@ export default function SummaryScreen({
 }: SummaryScreenProps) {
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("preview");
+  const [printResult, setPrintResult] = useState<PrintResult | null>(null);
+  const [printError, setPrintError] = useState("");
   const [secondsUntilRestart, setSecondsUntilRestart] = useState(30);
   const mounted = useRef(true);
 
@@ -337,6 +348,7 @@ export default function SummaryScreen({
     clinic,
     destination,
     queueCode,
+    category,
     date,
     time,
   };
@@ -350,24 +362,38 @@ export default function SummaryScreen({
   const handlePrint = useCallback(async () => {
     if (!receiptUrl || phase === "printing" || phase === "done") return;
     setPhase("printing");
+    setPrintError("");
 
     try {
       const minWait = new Promise<void>(r => setTimeout(r, PRINTING_SECONDS * 1000));
-      const job = onPrintTicket
-        ? Promise.resolve(onPrintTicket({ queueCode, imageDataUrl: receiptUrl }))
-        : sendTicketToPrinter(receiptUrl);
-      await Promise.all([job, minWait]);
+      let result: PrintResult;
+      if (onPrintTicket) {
+        await Promise.all([
+          Promise.resolve(onPrintTicket({ queueCode, imageDataUrl: receiptUrl })),
+          minWait,
+        ]);
+        result = {
+          message: "Ticket handoff requested. Paper output is not confirmed.",
+          messageCeb: "Gipadala ang hangyo sa tiket. Wala makumpirma kung nigawas ang papel.",
+        };
+      } else {
+        [result] = await Promise.all([sendTicketToPrinter(receiptUrl), minWait]);
+      }
 
       if (!mounted.current) return;
+      setPrintResult(result);
       setPhase("done");
-      if (!isCritical) {
+      if (!isCritical && !result.handoffUrl) {
         setTimeout(() => {
           if (mounted.current) onFinish();
         }, DONE_SECONDS * 1000);
       }
     } catch (error) {
       console.error("Could not send the triage ticket to the thermal printer.", error);
-      if (mounted.current) setPhase("error");
+      if (mounted.current) {
+        setPrintError(error instanceof Error ? error.message : "Could not send ticket data to the printer.");
+        setPhase("error");
+      }
     }
   }, [isCritical, onFinish, onPrintTicket, phase, queueCode, receiptUrl]);
 
@@ -392,6 +418,21 @@ export default function SummaryScreen({
             <p className="mx-auto mt-8 max-w-4xl text-2xl leading-relaxed text-cyan-100 sm:text-3xl">
               {language === "en" ? "Staff has been alerted." : "Gipahibalo na ang mga kawani."}
             </p>
+            {printResult && (
+              <p className="mx-auto mt-4 max-w-3xl text-lg text-cyan-100">
+                {language === "en" ? printResult.message : printResult.messageCeb}
+              </p>
+            )}
+            {printResult?.handoffUrl && (
+              <a
+                href={printResult.handoffUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mx-auto mt-4 block w-full max-w-md rounded-lg bg-emerald-700 px-5 py-4 text-xl font-bold text-white hover:bg-emerald-600"
+              >
+                Open RawBT
+              </a>
+            )}
             {secondsUntilRestart > 0 && (
               <p className="mt-8 text-xl font-semibold text-cyan-300">
                 {language === "en" ? `New patient can start in ${secondsUntilRestart} seconds.` : `Makapagsugod ang bag-ong pasyente sulod sa ${secondsUntilRestart} segundo.`}
@@ -436,7 +477,7 @@ export default function SummaryScreen({
               )}
               {phase === "printing" && (
                 <div role="status" className="w-full max-w-sm text-center">
-                  <p className="text-lg font-semibold text-cyan-100">{language === "en" ? "Printing ticket…" : "Gi-imprinta ang tiket…"}</p>
+                  <p className="text-lg font-semibold text-cyan-100">{language === "en" ? "Sending ticket data…" : "Gipadala ang datos sa tiket…"}</p>
                   <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-cyan-900">
                     <div className="bica-print-bar h-full w-1/3 rounded-full bg-emerald-500" />
                   </div>
@@ -445,7 +486,7 @@ export default function SummaryScreen({
               {phase === "error" && (
                 <div className="text-center">
                   <p role="alert" className="text-lg font-semibold text-yellow-300">
-                    {language === "en" ? "Could not print. Please ask staff for help." : "Dili ma-imprinta. Palihog pangayo og tabang sa kawani."}
+                    {printError || (language === "en" ? "Could not send ticket data. Please ask staff for help." : "Dili maipadala ang datos sa tiket. Palihog pangayo og tabang sa kawani.")}
                   </p>
                   <button type="button" onClick={handlePrint} className="mt-3 rounded-lg bg-emerald-700 px-6 py-3 font-bold text-white hover:bg-emerald-600">
                     {language === "en" ? "Try printing again" : "Sulayi pag-imprinta pag-usab"}
@@ -499,9 +540,7 @@ export default function SummaryScreen({
                   className="h-full w-auto object-contain"
                 />
               ) : (
-                <div className="px-16 text-lg font-semibold text-gray-500">
-                  {language === "en" ? "Preparing ticket…" : "Giandam ang tiket…"}
-                </div>
+                <div aria-hidden="true" className="h-full w-full" />
               )}
             </div>
 
@@ -522,7 +561,7 @@ export default function SummaryScreen({
             {phase === "printing" && (
               <div className="w-full max-w-md text-center">
                 <p className="text-3xl font-bold text-cyan-100">
-                  {language === "en" ? "Printing your ticket…" : "Gi-imprinta ang imong tiket…"}
+                  {language === "en" ? "Sending ticket data…" : "Gipadala ang datos sa tiket…"}
                 </p>
                 <div className="mt-4 h-3 w-full overflow-hidden rounded-full bg-cyan-900">
                   <div className="bica-print-bar h-full w-1/3 rounded-full bg-emerald-400" />
@@ -531,15 +570,29 @@ export default function SummaryScreen({
             )}
 
             {phase === "done" && (
-              <p className="text-3xl font-bold text-emerald-300 text-center">
-                {language === "en" ? "Ticket sent to printer ✓ Please take it when printed." : "Gipadala na ang tiket sa printer ✓ Palihog kuhaa kini inig-imprinta."}
-              </p>
+              <div className="w-full max-w-2xl text-center">
+                <p role="status" className="text-2xl font-bold text-emerald-300">
+                  {printResult
+                    ? language === "en" ? printResult.message : printResult.messageCeb
+                    : "Ticket data sent. Paper output is not confirmed."}
+                </p>
+                {printResult?.handoffUrl && (
+                  <a
+                    href={printResult.handoffUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-4 inline-block rounded-xl bg-emerald-700 px-8 py-4 text-xl font-bold text-white hover:bg-emerald-600"
+                  >
+                    Open RawBT
+                  </a>
+                )}
+              </div>
             )}
 
             {phase === "error" && (
               <div className="w-full max-w-xl text-center">
-                <p className="text-2xl font-bold text-yellow-300">
-                  {language === "en" ? "Could not print. Please try again or ask staff for help." : "Dili ma-imprinta. Sulayi pag-usab o pangayo og tabang sa kawani."}
+                <p role="alert" className="text-2xl font-bold text-yellow-300">
+                  {printError || (language === "en" ? "Could not send ticket data. Please try again or ask staff for help." : "Dili maipadala ang datos sa tiket. Sulayi pag-usab o pangayo og tabang sa kawani.")}
                 </p>
                 <button
                   type="button"

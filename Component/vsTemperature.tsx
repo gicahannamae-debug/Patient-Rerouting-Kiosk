@@ -2,41 +2,34 @@
 import React, { useMemo, useState } from "react";
 import KioskHeader from "@/Component/kioskHeader";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
-
-export type TempQueue = "ER" | "URGENT" | "NORMAL";
+import type { VitalLevel } from "@/lib/triage/queueLevels";
 
 type TempCategory = {
   label: string;
   range: string;
   min: number; // inclusive
   max: number; // exclusive
-  queue: TempQueue;
-  color: "red" | "orange" | "green";
+  level: VitalLevel;
 };
 
 // Clinic-side only. These labels are never shown to the patient.
 const TEMPERATURE_CATEGORIES: TempCategory[] = [
-  { label: "Critically Low", range: "< 35.0 °C", min: Number.NEGATIVE_INFINITY, max: 35.0, queue: "ER", color: "red" },
-  { label: "Borderline Low", range: "35.0 – 36.0 °C", min: 35.0, max: 36.1, queue: "URGENT", color: "orange" },
-  { label: "Normal", range: "36.1 – 37.2 °C", min: 36.1, max: 37.3, queue: "NORMAL", color: "green" },
-  { label: "Borderline High", range: "37.3 – 37.9 °C", min: 37.3, max: 38.0, queue: "URGENT", color: "orange" },
+  { label: "Critically Low", range: "< 35.0 °C", min: Number.NEGATIVE_INFINITY, max: 35.0, level: "EMERGENCY" },
+  { label: "Borderline Low", range: "35.0 – 36.0 °C", min: 35.0, max: 36.1, level: "URGENT" },
+  { label: "Normal", range: "36.1 – 37.2 °C", min: 36.1, max: 37.3, level: "REGULAR" },
+  { label: "Borderline High", range: "37.3 – 37.9 °C", min: 37.3, max: 38.0, level: "URGENT" },
   // Assumption: 38.0 – 40.0 had no row, so it is treated as Critically High (ER).
-  { label: "Critically High", range: "≥ 38.0 °C", min: 38.0, max: Number.POSITIVE_INFINITY, queue: "ER", color: "red" },
+  { label: "Critically High", range: "≥ 38.0 °C", min: 38.0, max: Number.POSITIVE_INFINITY, level: "EMERGENCY" },
 ];
 
 export interface TemperatureResult {
   temperature: string;
   category: string;
-  queue: TempQueue;
-  color: "red" | "orange" | "green";
-  /** True when a Normal reading was upgraded to URGENT because of patient status. */
-  priorityOverride: boolean;
+  level: VitalLevel;
 }
 
 interface VsTemperatureProps {
   language: KioskLanguage;
-  /** True for PWD, senior, pregnant, or any other priority status. */
-  isPriorityPatient?: boolean;
   /** Previously entered value (from the parent) so it reappears when the patient comes back. */
   initialTemperature?: string;
   onLogout?: () => void;
@@ -47,7 +40,6 @@ interface VsTemperatureProps {
 
 export default function VsTemperature({
   language,
-  isPriorityPatient = false,
   initialTemperature = "",
   onLogout,
   onProceed,
@@ -64,7 +56,7 @@ export default function VsTemperature({
   const temperatureValue = parseFloat(temperature);
   const isValidTemperature = !Number.isNaN(temperatureValue) && temperatureValue >= 30 && temperatureValue <= 45;
 
-  // Clinic-side classification and queue routing (not displayed to the patient)
+  // Clinic-side classification (not displayed to the patient)
   const routing = useMemo<TemperatureResult | null>(() => {
     if (!isValidTemperature) return null;
 
@@ -73,19 +65,12 @@ export default function VsTemperature({
     );
     if (!category) return null;
 
-    // Critical -> ER always. Normal + priority patient -> URGENT.
-    const priorityOverride = category.queue === "NORMAL" && isPriorityPatient;
-    const queue: TempQueue = priorityOverride ? "URGENT" : category.queue;
-    const color = priorityOverride ? "orange" : category.color;
-
     return {
       temperature: temperatureValue.toFixed(1),
       category: category.label,
-      queue,
-      color,
-      priorityOverride,
+      level: category.level,
     };
-  }, [temperatureValue, isValidTemperature, isPriorityPatient]);
+  }, [temperatureValue, isValidTemperature]);
 
   const updateTemperature = (value: string) => {
     const base = fresh ? "" : temperature;
@@ -185,6 +170,7 @@ export default function VsTemperature({
             </div>
 
             <form
+              autoComplete="off"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!isValidTemperature) return;
@@ -198,6 +184,7 @@ export default function VsTemperature({
                 </label>
                 <input
                   type="text"
+                  autoComplete="off"
                   inputMode="none"
                   readOnly
                   placeholder={isCebuano ? "Gamita ang keypad sa ubos" : "Use the keypad below"}
