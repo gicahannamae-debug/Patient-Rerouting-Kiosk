@@ -206,13 +206,29 @@ export default function PatientDemographicsForm({
 
         {error && <p role="alert" className="rounded-xl bg-red-950 px-4 py-3 font-semibold text-red-100">{error}</p>}
 
-        <div className="grid gap-3 sm:grid-cols-[auto_1fr]">
+        <div className="grid gap-3 sm:grid-cols-3">
           <button
             type="button"
             onClick={onBack}
             className="min-h-14 rounded-2xl border-2 border-cyan-100/60 px-5 py-4 text-lg font-bold text-cyan-50 transition hover:bg-white/10 focus-visible:outline focus-visible:outline-4 focus-visible:outline-yellow-300"
           >
             {isEnglish ? "Back to Welcome" : "Balik sa Welcome"}
+          </button>
+          {/* TEMP_TEST_AUTOFILL: Fill valid basic demographics without submitting the form. */}
+          <button
+            type="button"
+            onClick={() => {
+              setFirstName("TEST");
+              setLastName("PATIENT");
+              setAgeValue("26");
+              setAgeUnit("years");
+              setGender("MALE");
+              setContactNumber("09171234567");
+              setError("");
+            }}
+            className="min-h-14 rounded-2xl border-2 border-amber-300 px-3 py-4 text-base font-bold text-amber-100 transition hover:bg-amber-400/10 focus-visible:outline focus-visible:outline-4 focus-visible:outline-yellow-300"
+          >
+            Fill Test (Basic)
           </button>
           <button
             type="submit"

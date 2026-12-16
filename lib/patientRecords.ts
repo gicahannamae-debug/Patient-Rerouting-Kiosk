@@ -270,13 +270,13 @@ export async function createQueuePatient(input: NewQueuePatient): Promise<Create
     }
 
     ticketCode = `${clinic}-${categoryCode[input.category]}-${String(queueNumber).padStart(3, "0")}`;
-    transaction.set(counterRef, {
+    const counterRecord = {
       clinic,
       current: queueNumber,
       lastPatientId: patientRef.id,
       updatedAt: serverTimestamp(),
-    });
-    transaction.set(patientRef, {
+    };
+    const patientRecord = {
       ticketCode,
       name: input.name,
       age: input.age,
@@ -293,7 +293,18 @@ export async function createQueuePatient(input: NewQueuePatient): Promise<Create
       queueNumber,
       createdAt: serverTimestamp(),
       completedAt: null,
+    };
+    const redactedPatientRecord = Object.fromEntries(
+      Object.entries(patientRecord).filter(
+        ([field]) => field !== "name" && field !== "contactNumber",
+      ),
+    );
+    console.info("[BICA] Firestore queue write (name/contact omitted):", {
+      patient: redactedPatientRecord,
+      queueCounter: counterRecord,
     });
+    transaction.set(counterRef, counterRecord);
+    transaction.set(patientRef, patientRecord);
   });
 
   return {

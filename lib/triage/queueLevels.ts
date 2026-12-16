@@ -54,6 +54,28 @@ export interface QueueClassification {
   reason: QueueLevelReason;
 }
 
+export interface QueueVitalReadings {
+  systolic: number | null;
+  diastolic: number | null;
+  hr: number | null;
+  temp: number | null;
+  spo2: number | null;
+}
+
+export function hasCriticalVitalReadings({
+  systolic,
+  diastolic,
+  hr,
+  temp,
+  spo2,
+}: QueueVitalReadings): boolean {
+  return (spo2 !== null && spo2 < 90)
+    || (hr !== null && (hr < 50 || hr > 120))
+    || (temp !== null && (temp < 35 || temp >= 38))
+    || (systolic !== null && (systolic < 90 || systolic > 180))
+    || (diastolic !== null && (diastolic < 60 || diastolic > 120));
+}
+
 export function getQueueClassification({
   complaintLevel = "REGULAR",
   vitalLevels,

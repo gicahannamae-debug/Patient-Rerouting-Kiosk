@@ -11,7 +11,12 @@ import type { TicketMetadata } from "@/lib/summaryTypes";
 import { createQueuePatient } from "@/lib/patientRecords";
 import type { KioskLanguage } from "@/lib/kioskLanguage";
 import type { PatientAgeGroup, PatientDemographics } from "@/lib/patientDemographics";
-import { getQueueClassification, type QueueLevel, type VitalLevel } from "@/lib/triage/queueLevels";
+import {
+  getQueueClassification,
+  hasCriticalVitalReadings,
+  type QueueLevel,
+  type VitalLevel,
+} from "@/lib/triage/queueLevels";
 
 // Flow: early patient details → safety → vitals → registration → complaints → ticket
 type AppStep = "safety" | "patientForm" | "vitals" | "primaryClinics" | "summary";
@@ -237,10 +242,17 @@ export default function Home() {
     payload?: PrimaryClinicsPayload,
     criticalOverride = false
   ) => {
+    const criticalReadings = hasCriticalVitalReadings({
+      systolic: readMeasurement(data.bpSys, 60, 300),
+      diastolic: readMeasurement(data.bpDia, 40, 200),
+      hr: readMeasurement(data.hr, 30, 250),
+      temp: readMeasurement(data.temperature, 30, 45),
+      spo2: readMeasurement(data.spo2, 0, 100),
+    });
     const assessments = Object.values(vitalAssessments).filter(
       (level): level is VitalLevel => level !== undefined,
     );
-    const classification = criticalOverride || isCritical
+    const classification = criticalOverride || isCritical || criticalReadings
       ? { level: "EMERGENCY" as const, reason: "vital" as const }
       : getQueueClassification({
         complaintLevel: payload?.triage_level,
@@ -427,6 +439,13 @@ export default function Home() {
     else setStep("patientForm");
   };
 
+  // TEMP_TEST_AUTOFILL: Set every parent vital so later measurement screens are prefilled too.
+  const handleFillAllVitals = (preset: "normal" | "abnormal") => {
+    setVitals(preset === "normal"
+      ? { bpSys: "120", bpDia: "80", hr: "80", spo2: "98", temperature: "36.5" }
+      : { bpSys: "85", bpDia: "50", hr: "130", spo2: "85", temperature: "39.0" });
+  };
+
   // ── Header navigation ───────────────────────────────────────────────────────
   const handleNavigateStep = (targetStep: number) => {
     if (targetStep <= 1) {
@@ -515,6 +534,7 @@ export default function Home() {
             part={2}
             onLogout={handleKioskLogout}
             onProceed={handleVitalProceed}
+            onFillAllVitals={handleFillAllVitals}
             onNavigateStep={handleNavigateStep}
             onNavigateVitalPart={handleNavigateVitalPart}
           />
@@ -526,6 +546,7 @@ export default function Home() {
             initialHeartRate={vitals.hr}
             onLogout={handleKioskLogout}
             onProceed={handleVitalProceed}
+            onFillAllVitals={handleFillAllVitals}
             onNavigateStep={handleNavigateStep}
             onNavigateVitalPart={handleNavigateVitalPart}
           />
@@ -536,6 +557,7 @@ export default function Home() {
             initialTemperature={vitals.temperature}
             onLogout={handleKioskLogout}
             onProceed={handleVitalProceed}
+            onFillAllVitals={handleFillAllVitals}
             onNavigateStep={handleNavigateStep}
             onNavigateVitalPart={handleNavigateVitalPart}
           />

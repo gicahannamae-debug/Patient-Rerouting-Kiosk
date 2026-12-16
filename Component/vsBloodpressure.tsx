@@ -39,6 +39,7 @@ interface VsBloodpressureProps {
   initialDiastolic?: string;
   onLogout?: () => void;
   onProceed?: (values: BloodPressureResult) => void;
+  onFillAllVitals?: (preset: "normal" | "abnormal") => void;
   onNavigateStep?: (step: number) => void;
   onNavigateVitalPart?: (part: number) => void;
   /** Which vital-sign part this page is (1 = BP). */
@@ -51,6 +52,7 @@ export default function VsBloodpressure({
   initialDiastolic = "",
   onLogout,
   onProceed,
+  onFillAllVitals,
   onNavigateStep,
   onNavigateVitalPart,
   part = 1,
@@ -115,6 +117,15 @@ export default function VsBloodpressure({
   };
 
   const keypadDisabled = activeField === null;
+
+  // TEMP_TEST_AUTOFILL: Populate only this measurement screen for manual flow testing.
+  const fillBloodPressureValues = (nextSystolic: string, nextDiastolic: string) => {
+    setSystolic(nextSystolic);
+    setDiastolic(nextDiastolic);
+    setActiveField(null);
+    setShowValidationPopup(false);
+    setShowConfirmPopup(false);
+  };
 
   return (
     <div className="min-h-screen bg-cyan-950 flex flex-col justify-between font-sans">
@@ -279,13 +290,55 @@ export default function VsBloodpressure({
               </section>
 
               {/* Buttons */}
-              <div className="flex justify-center gap-[0.8rem] pt-[0.25rem]">
-                <button
-                  type="submit"
-                  className="text-[1.1rem] font-semibold bg-orange-50 text-cyan-950 px-[2.5rem] py-[0.5rem] rounded-md hover:bg-orange-100 cursor-pointer"
-                >
-                  {isCebuano ? "Padayon" : "Proceed"}
-                </button>
+              <div className="flex flex-col gap-2 pt-[0.25rem]">
+                <div className="flex flex-wrap justify-center gap-2">
+                  {/* TEMP_TEST_AUTOFILL: These only fill the current measurement state. */}
+                  <button
+                    type="button"
+                    onClick={() => fillBloodPressureValues("120", "80")}
+                    className="rounded-md border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-400/10"
+                  >
+                    Fill Normal Vitals
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fillBloodPressureValues("85", "50")}
+                    className="rounded-md border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-400/10"
+                  >
+                    Fill Abnormal Vitals
+                  </button>
+                </div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {/* TEMP_TEST_AUTOFILL: Fill every vital state without submitting this screen. */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      fillBloodPressureValues("120", "80");
+                      onFillAllVitals?.("normal");
+                    }}
+                    className="rounded-md border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-400/10"
+                  >
+                    Fill All Normal Vitals
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      fillBloodPressureValues("85", "50");
+                      onFillAllVitals?.("abnormal");
+                    }}
+                    className="rounded-md border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-400/10"
+                  >
+                    Fill All Abnormal Vitals
+                  </button>
+                </div>
+                <div className="flex justify-center">
+                  <button
+                    type="submit"
+                    className="text-[1.1rem] font-semibold bg-orange-50 text-cyan-950 px-[2.5rem] py-[0.5rem] rounded-md hover:bg-orange-100 cursor-pointer"
+                  >
+                    {isCebuano ? "Padayon" : "Proceed"}
+                  </button>
+                </div>
               </div>
 
               {/* POP UP: INVALID READINGS */}

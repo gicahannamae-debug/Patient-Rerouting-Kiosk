@@ -47,6 +47,7 @@ interface VsOximeterProps {
   initialHeartRate?: string;
   onLogout?: () => void;
   onProceed?: (values: OximeterResult) => void;
+  onFillAllVitals?: (preset: "normal" | "abnormal") => void;
   onNavigateStep?: (step: number) => void;
   onNavigateVitalPart?: (part: number) => void;
 }
@@ -57,6 +58,7 @@ export default function VsOximeter({
   initialHeartRate = "",
   onLogout,
   onProceed,
+  onFillAllVitals,
   onNavigateStep,
   onNavigateVitalPart,
 }: VsOximeterProps) {
@@ -121,6 +123,15 @@ export default function VsOximeter({
   };
 
   const keypadDisabled = activeField === null;
+
+  // TEMP_TEST_AUTOFILL: Populate only this measurement screen for manual flow testing.
+  const fillOximeterValues = (nextSpo2: string, nextHeartRate: string) => {
+    setSpo2(nextSpo2);
+    setHeartRate(nextHeartRate);
+    setActiveField(null);
+    setShowValidationPopup(false);
+    setShowConfirmPopup(false);
+  };
 
   return (
     <div className="min-h-screen bg-cyan-950 flex flex-col justify-between font-sans">
@@ -290,13 +301,55 @@ export default function VsOximeter({
               </section>
 
               {/* Buttons */}
-              <div className="flex justify-center gap-[0.8rem] pt-[0.25rem]">
-                <button
-                  type="submit"
-                  className="text-[1.1rem] font-semibold bg-orange-50 text-cyan-950 px-[2.5rem] py-[0.5rem] rounded-md hover:bg-orange-100 cursor-pointer"
-                >
-                  {isCebuano ? "Padayon" : "Proceed"}
-                </button>
+              <div className="flex flex-col gap-2 pt-[0.25rem]">
+                <div className="flex flex-wrap justify-center gap-2">
+                  {/* TEMP_TEST_AUTOFILL: These only fill the current measurement state. */}
+                  <button
+                    type="button"
+                    onClick={() => fillOximeterValues("98", "80")}
+                    className="rounded-md border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-400/10"
+                  >
+                    Fill Normal Vitals
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fillOximeterValues("85", "130")}
+                    className="rounded-md border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-400/10"
+                  >
+                    Fill Abnormal Vitals
+                  </button>
+                </div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {/* TEMP_TEST_AUTOFILL: Fill every vital state without submitting this screen. */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      fillOximeterValues("98", "80");
+                      onFillAllVitals?.("normal");
+                    }}
+                    className="rounded-md border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-400/10"
+                  >
+                    Fill All Normal Vitals
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      fillOximeterValues("85", "130");
+                      onFillAllVitals?.("abnormal");
+                    }}
+                    className="rounded-md border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-400/10"
+                  >
+                    Fill All Abnormal Vitals
+                  </button>
+                </div>
+                <div className="flex justify-center">
+                  <button
+                    type="submit"
+                    className="text-[1.1rem] font-semibold bg-orange-50 text-cyan-950 px-[2.5rem] py-[0.5rem] rounded-md hover:bg-orange-100 cursor-pointer"
+                  >
+                    {isCebuano ? "Padayon" : "Proceed"}
+                  </button>
+                </div>
               </div>
 
               {/* POP UP: INVALID READINGS */}

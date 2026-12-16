@@ -540,7 +540,38 @@ export default function PatientInformation({
             </p>
           )}
 
-          <div className="flex justify-center border-t border-cyan-700 pt-5">
+          <div className="flex flex-wrap justify-center gap-3 border-t border-cyan-700 pt-5">
+            {/* TEMP_TEST_AUTOFILL: Populate the full registration state without submitting. */}
+            <button
+              type="button"
+              onClick={() => {
+                const birthdate = "2000-01-15";
+                const age = calculateAge(birthdate);
+                setValues(previous => ({
+                  ...previous,
+                  lastName: "PATIENT",
+                  firstName: "TEST",
+                  middleName: "M",
+                  pwdStatus: "Not PWD",
+                  pregnant: false,
+                  birthdate,
+                  age,
+                  ageDisplay: `${age} years`,
+                  ageGroup: getPatientAgeGroup(Number(age)),
+                  gender: "MALE",
+                  contactNumber: "09171234567",
+                  address: "123 TEST STREET",
+                  birthplace: "TEST CITY",
+                  religion: "N/A",
+                  civilStatus: "SINGLE",
+                  appointmentStatus: "Without appointment",
+                }));
+                setError("");
+              }}
+              className="rounded-xl border-2 border-amber-300 px-6 py-4 text-base font-bold text-amber-100 transition hover:bg-amber-400/10"
+            >
+              Fill Test (Full)
+            </button>
             <button
               type="submit"
               className="w-full rounded-xl bg-yellow-300 px-10 py-4 text-xl font-extrabold text-cyan-950 transition-colors hover:bg-yellow-200 active:scale-[0.99] sm:w-auto"
